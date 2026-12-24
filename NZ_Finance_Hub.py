@@ -129,7 +129,7 @@ def scrape_macro_indicators():
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "📈 Stocks (NZX/ASX/US) & Risk",
     "🧮 FV & PV Calculators",
-    "🇳🇿 NZ Income Tax (PAYE)",
+    "NZ Income Tax (PAYE)",
     "💱 Forex & Remittance (Live)",
     "🏦 KiwiSaver & Funds",
     "🏛️ OCR & Inflation (NZ/AU/US)"
