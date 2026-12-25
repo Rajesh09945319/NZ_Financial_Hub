@@ -128,7 +128,7 @@ def scrape_macro_indicators():
 # --- NAVIGATION TABS ---
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "📈 Stocks (NZX/ASX/US) & Risk",
-    "🧮 FV & PV Calculators",
+    "🧮 Financial Calculators",
     "NZ Income Tax (PAYE)",
     "💱 Forex & Remittance (Live)",
     "🏦 KiwiSaver & Funds",
@@ -204,45 +204,229 @@ with tab1:
             st.error(f"Error fetching market data: {e}")
 
 # ==============================================================================
-# TAB 2: FUTURE VALUE (FV) & PRESENT VALUE (PV) CALCULATORS
+# TAB 2: COMPLETE FINANCIAL CALCULATOR SUITE (TVM, COMPOUND INTEREST, EMI, INFLATION)
 # ==============================================================================
 with tab2:
-    st.header("Time Value of Money: Future Value & Present Value")
-    c1, c2 = st.columns(2)
+    st.header("🧮 Financial Calculator Suite")
+    calc_mode = st.radio(
+        "Select Financial Calculator",
+        [
+            "📈 Future Value & Compound Interest",
+            "🏠 Loan / Mortgage EMI Calculator",
+            "💸 Yearly Inflation & Purchasing Power",
+            "⏳ Present Value (PV) & Discounting"
+        ],
+        horizontal=True
+    )
+    st.divider()
 
-    with c1:
-        st.subheader("Future Value (FV) Calculator")
-        pv_input = st.number_input("Initial Investment (PV) ($)", value=10000.0, step=500.0)
-        pmt_input = st.number_input("Monthly Contribution ($)", value=500.0, step=50.0)
-        rate_fv = st.number_input("Annual Return Rate (%)", value=8.0, step=0.5) / 100
-        years_fv = st.number_input("Years to Grow", value=10, min_value=1, max_value=50)
-        timing = st.radio("Contribution Timing", ["End of Month", "Beginning of Month"], horizontal=True)
+    # --------------------------------------------------------------------------
+    # 1. FUTURE VALUE & COMPOUND INTEREST CALCULATOR
+    # --------------------------------------------------------------------------
+    if calc_mode == "📈 Future Value & Compound Interest":
+        st.subheader("Future Value & Compound Interest Calculator")
+        c1, c2 = st.columns([1, 1.4])
 
-        r_monthly = rate_fv / 12
-        n_months = years_fv * 12
-        when = 1 if timing == "Beginning of Month" else 0
+        with c1:
+            pv = st.number_input("Initial Principal ($)", value=10000.0, step=500.0)
+            pmt = st.number_input("Regular Contribution ($)", value=500.0, step=50.0)
+            contrib_freq = st.selectbox("Contribution Frequency", ["Monthly (12/yr)", "Fortnightly (26/yr)", "Weekly (52/yr)", "Annually (1/yr)"])
+            comp_freq = st.selectbox("Compounding Frequency", ["Monthly (12/yr)", "Quarterly (4/yr)", "Semi-Annually (2/yr)", "Annually (1/yr)", "Daily (365/yr)"])
+            annual_rate = st.number_input("Annual Interest / Return Rate (%)", value=8.0, step=0.25) / 100
+            years = st.number_input("Investment Period (Years)", value=15, min_value=1, max_value=50)
+            timing = st.radio("Deposit Timing", ["End of Period (Ordinary)", "Beginning of Period (Annuity Due)"], horizontal=True)
 
-        if r_monthly > 0:
-            fv_lump = pv_input * ((1 + r_monthly) ** n_months)
-            fv_pmt = pmt_input * (((1 + r_monthly) ** n_months - 1) / r_monthly) * (1 + r_monthly * when)
-            total_fv = fv_lump + fv_pmt
+        freq_map = {
+            "Monthly (12/yr)": 12,
+            "Fortnightly (26/yr)": 26,
+            "Weekly (52/yr)": 52,
+            "Quarterly (4/yr)": 4,
+            "Semi-Annually (2/yr)": 2,
+            "Annually (1/yr)": 1,
+            "Daily (365/yr)": 365
+        }
+        p_per_yr = freq_map[contrib_freq]
+        c_per_yr = freq_map[comp_freq]
+        when = 1 if "Beginning" in timing else 0
+
+        # Effective rate per contribution period
+        eff_rate_per_period = (1 + annual_rate / c_per_yr) ** (c_per_yr / p_per_yr) - 1 if annual_rate > 0 else 0
+
+        # Build year-by-year compounding schedule
+        schedule = []
+        balance = pv
+        total_principal = pv
+        for yr in range(1, years + 1):
+            for _ in range(p_per_yr):
+                if when == 1:
+                    balance = (balance + pmt) * (1 + eff_rate_per_period)
+                else:
+                    balance = balance * (1 + eff_rate_per_period) + pmt
+                total_principal += pmt
+            schedule.append({
+                "Year": yr,
+                "Total Principal ($)": round(total_principal, 2),
+                "Compound Interest ($)": round(balance - total_principal, 2),
+                "Ending Balance ($)": round(balance, 2)
+            })
+
+        sched_df = pd.DataFrame(schedule)
+        final_fv = sched_df["Ending Balance ($)"].iloc[-1]
+        final_interest = sched_df["Compound Interest ($)"].iloc[-1]
+
+        with c2:
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Future Value (FV)", f"${final_fv:,.2f}")
+            m2.metric("Total Principal Paid", f"${total_principal:,.2f}")
+            m3.metric("Total Compound Interest", f"${final_interest:,.2f}")
+
+            st.line_chart(sched_df.set_index("Year")[["Total Principal ($)", "Ending Balance ($)"]])
+            with st.expander("View Year-by-Year Compounding Schedule"):
+                st.dataframe(sched_df.style.format({
+                    "Total Principal ($)": "${:,.2f}",
+                    "Compound Interest ($)": "${:,.2f}",
+                    "Ending Balance ($)": "${:,.2f}"
+                }), use_container_width=True)
+
+    # --------------------------------------------------------------------------
+    # 2. LOAN / MORTGAGE EMI CALCULATOR
+    # --------------------------------------------------------------------------
+    elif calc_mode == "🏠 Loan / Mortgage EMI Calculator":
+        st.subheader("Loan & Mortgage EMI Calculator")
+        c1, c2 = st.columns([1, 1.4])
+
+        with c1:
+            loan_amount = st.number_input("Loan Principal Amount ($)", value=500000.0, step=10000.0)
+            loan_rate = st.number_input("Annual Interest Rate (%)", value=5.75, step=0.10) / 100
+            loan_years = st.number_input("Loan Term (Years)", value=30, min_value=1, max_value=40)
+            repay_freq = st.selectbox("Repayment Frequency", ["Monthly", "Fortnightly", "Weekly"])
+            extra_pmt = st.number_input("Extra Payment per Period ($)", value=0.0, step=50.0)
+
+        periods_yr = {"Monthly": 12, "Fortnightly": 26, "Weekly": 52}[repay_freq]
+        r_per = loan_rate / periods_yr
+        n_total = loan_years * periods_yr
+
+        if r_per > 0:
+            base_emi = loan_amount * (r_per * (1 + r_per) ** n_total) / ((1 + r_per) ** n_total - 1)
         else:
-            total_fv = pv_input + (pmt_input * n_months)
+            base_emi = loan_amount / n_total
 
-        total_contributed = pv_input + (pmt_input * n_months)
-        st.success(f"**Future Value:** ${total_fv:,.2f}")
-        st.info(f"Total Principal Contributed: ${total_contributed:,.2f} | Total Interest Earned: ${(total_fv - total_contributed):,.2f}")
+        actual_pmt = base_emi + extra_pmt
 
-    with c2:
-        st.subheader("Present Value (PV) Calculator")
-        fv_target = st.number_input("Target Future Amount (FV) ($)", value=100000.0, step=1000.0)
-        discount_rate = st.number_input("Discount / Inflation Rate (%)", value=6.0, step=0.5) / 100
-        years_pv = st.number_input("Years in Future", value=10, min_value=1, max_value=50, key="pv_yrs")
+        # Amortization loop
+        bal = loan_amount
+        tot_interest = 0.0
+        periods_elapsed = 0
+        yearly_amort = []
+        yr_interest = 0.0
+        yr_principal = 0.0
 
-        pv_result = fv_target / ((1 + discount_rate) ** years_pv)
-        st.success(f"**Present Value Required Today:** ${pv_result:,.2f}")
-        st.info(f"To have ${fv_target:,.2f} in {years_pv} years at {discount_rate*100:.1f}%, you need ${pv_result:,.2f} today.")
+        while bal > 0.01 and periods_elapsed < n_total:
+            periods_elapsed += 1
+            interest_charge = bal * r_per
+            principal_paid = min(bal, actual_pmt - interest_charge)
+            if principal_paid <= 0:
+                break
+            bal -= principal_paid
+            tot_interest += interest_charge
+            yr_interest += interest_charge
+            yr_principal += principal_paid
 
+            if periods_elapsed % periods_yr == 0 or bal <= 0.01:
+                yearly_amort.append({
+                    "Year": (periods_elapsed - 1) // periods_yr + 1,
+                    "Principal Paid ($)": round(yr_principal, 2),
+                    "Interest Paid ($)": round(yr_interest, 2),
+                    "Remaining Balance ($)": round(max(0.0, bal), 2)
+                })
+                yr_interest = 0.0
+                yr_principal = 0.0
+
+        amort_df = pd.DataFrame(yearly_amort)
+        actual_years = periods_elapsed / periods_yr
+
+        with c2:
+            m1, m2, m3 = st.columns(3)
+            m1.metric(f"{repay_freq} EMI", f"${actual_pmt:,.2f}")
+            m2.metric("Total Interest Payable", f"${tot_interest:,.2f}")
+            m3.metric("Total Repayment", f"${(loan_amount + tot_interest):,.2f}")
+
+            if extra_pmt > 0:
+                st.success(f"With ${extra_pmt:,.2f} extra per {repay_freq.lower()[:-2]}, you pay off the loan in **{actual_years:.1f} years** (saving {loan_years - actual_years:.1f} years).")
+
+            st.bar_chart(amort_df.set_index("Year")[["Principal Paid ($)", "Interest Paid ($)"]])
+            with st.expander("View Yearly Amortization Schedule"):
+                st.dataframe(amort_df.style.format({
+                    "Principal Paid ($)": "${:,.2f}",
+                    "Interest Paid ($)": "${:,.2f}",
+                    "Remaining Balance ($)": "${:,.2f}"
+                }), use_container_width=True)
+
+    # --------------------------------------------------------------------------
+    # 3. YEARLY INFLATION & PURCHASING POWER CALCULATOR
+    # --------------------------------------------------------------------------
+    elif calc_mode == "💸 Yearly Inflation & Purchasing Power":
+        st.subheader("Yearly Inflation & Purchasing Power Erosion Calculator")
+        c1, c2 = st.columns([1, 1.4])
+
+        with c1:
+            curr_amount = st.number_input("Current Cash / Expense Amount ($)", value=100000.0, step=1000.0)
+            inf_rate = st.number_input("Expected Annual Inflation Rate (%)", value=3.7, step=0.1, help="NZ CPI is ~3.7%") / 100
+            inf_years = st.number_input("Number of Years", value=10, min_value=1, max_value=50, key="inf_yrs")
+
+        inf_rows = []
+        for y in range(1, inf_years + 1):
+            future_cost = curr_amount * ((1 + inf_rate) ** y)
+            purchasing_power = curr_amount / ((1 + inf_rate) ** y)
+            inf_rows.append({
+                "Year": y,
+                "Future Cost Equivalent ($)": round(future_cost, 2),
+                "Purchasing Power in Today's $": round(purchasing_power, 2),
+                "Cumulative Inflation (%)": round(((1 + inf_rate) ** y - 1) * 100, 2)
+            })
+
+        inf_df = pd.DataFrame(inf_rows)
+        final_cost = inf_df["Future Cost Equivalent ($)"].iloc[-1]
+        final_pp = inf_df["Purchasing Power in Today's $"].iloc[-1]
+
+        with c2:
+            m1, m2, m3 = st.columns(3)
+            m1.metric(f"Cost in {inf_years} Years", f"${final_cost:,.2f}", f"+${(final_cost - curr_amount):,.0f}", delta_color="inverse")
+            m2.metric("Today's Purchasing Power", f"${final_pp:,.2f}", f"-${(curr_amount - final_pp):,.0f}", delta_color="inverse")
+            m3.metric("Cumulative Price Rise", f"{inf_df['Cumulative Inflation (%)'].iloc[-1]:.1f}%")
+
+            st.line_chart(inf_df.set_index("Year")[["Future Cost Equivalent ($)", "Purchasing Power in Today's $"]])
+            with st.expander("View Year-by-Year Inflation Table"):
+                st.dataframe(inf_df.style.format({
+                    "Future Cost Equivalent ($)": "${:,.2f}",
+                    "Purchasing Power in Today's $": "${:,.2f}",
+                    "Cumulative Inflation (%)": "{:.2f}%"
+                }), use_container_width=True)
+
+    # --------------------------------------------------------------------------
+    # 4. PRESENT VALUE (PV) & DISCOUNTING CALCULATOR
+    # --------------------------------------------------------------------------
+    elif calc_mode == "⏳ Present Value (PV) & Discounting":
+        st.subheader("Present Value (PV) & Discounted Cash Flow Calculator")
+        c1, c2 = st.columns(2)
+
+        with c1:
+            fv_goal = st.number_input("Future Lump Sum Target ($)", value=250000.0, step=5000.0)
+            ann_pmt = st.number_input("Plus Annual Cash Flow Received ($/yr)", value=0.0, step=1000.0)
+            disc_rate = st.number_input("Discount Rate / Required Return (%)", value=7.5, step=0.25) / 100
+            pv_years = st.number_input("Time Horizon (Years)", value=10, min_value=1, max_value=50, key="pv_horizon")
+
+        pv_lump = fv_goal / ((1 + disc_rate) ** pv_years)
+        pv_annuity = ann_pmt * ((1 - (1 + disc_rate) ** (-pv_years)) / disc_rate) if disc_rate > 0 else ann_pmt * pv_years
+        total_pv = pv_lump + pv_annuity
+
+        with c2:
+            st.metric("Total Present Value (PV) Today", f"${total_pv:,.2f}")
+            st.info(
+                f"**Breakdown:**\n"
+                f"- PV of Future Lump Sum (${fv_goal:,.0f}): **${pv_lump:,.2f}**\n"
+                f"- PV of Annual Cash Flows (${ann_pmt:,.0f}/yr): **${pv_annuity:,.2f}**"
+            )
 # ==============================================================================
 # TAB 3: NZ INCOME TAX (PAYE, ACC & KIWISAVER) CALCULATOR
 # ==============================================================================
