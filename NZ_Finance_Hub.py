@@ -20,7 +20,7 @@ st.set_page_config(
     page_title="NZ & Global Financial Hub",
     page_icon="🏡",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 st.markdown("""
@@ -57,6 +57,13 @@ st.markdown("""
         margin-top: 4px;
     }
     .kpi-sub { font-size: 0.76rem; color: #1D4ED8; margin-top: 4px; }
+    .panel-box {
+        background-color: #F8FAFC;
+        border: 1px solid #CBD5E1;
+        border-radius: 14px;
+        padding: 16px 18px;
+        margin-bottom: 12px;
+    }
     .info-card {
         background-color: #F8FAFC;
         border: 1px dashed #93C5FD;
@@ -277,34 +284,6 @@ def build_schedule(principal: float, annual_rate_pct: float, term_years: int, ex
     years_to_payoff = (len(df) / ppy) if len(df) else 0.0
     return base_pmt, df, years_to_payoff, cum_int
 
-
-# ── Sidebar Mortgage Controls ─────────────────────────────────────────────────
-with st.sidebar:
-    st.markdown("## ⚙️ Mortgage Controls")
-    property_value = st.number_input("Property Value (NZ$)", 100_000, 5_000_000, 800_000, 25_000)
-    deposit_amount = st.number_input("Deposit / Equity (NZ$)", 0, property_value, 160_000, 10_000)
-    loan_amount = max(0, property_value - deposit_amount)
-    st.markdown(f"**Loan Amount:** `NZ${loan_amount:,.0f}`")
-
-    m_annual_rate = st.slider("Interest Rate (% p.a.)", 2.0, 10.0, 4.99, 0.05)
-    m_term_years = st.slider("Loan Term (Years)", 5, 30, 30, 1)
-    m_freq = st.selectbox("Repayment Frequency", ["Monthly", "Fortnightly", "Weekly"], index=1)
-    m_extra_pmt = st.number_input("Extra Repayment / Period (NZ$)", 0, 10_000, 100, 25)
-
-    st.markdown("---")
-    st.markdown("### 🧾 LVR & DTI Check")
-    buyer_type = st.radio("Buyer Type", ["Owner-Occupier", "Residential Investor"], horizontal=True)
-    is_new_build = st.checkbox("New Build (LVR exemption)", value=False)
-    household_income = st.number_input("Gross Annual Income (NZ$)", 20_000, 1_500_000, 140_000, 5_000)
-    existing_debt = st.number_input("Other Existing Debt (NZ$)", 0, 5_000_000, 0, 10_000)
-
-# Compute mortgage KPIs
-base_pmt, df_base, yrs_base, int_base = build_schedule(loan_amount, m_annual_rate, m_term_years, 0.0, m_freq)
-_, df_extra, yrs_extra, int_extra = build_schedule(loan_amount, m_annual_rate, m_term_years, float(m_extra_pmt), m_freq)
-interest_saved = max(0.0, int_base - int_extra)
-years_saved = max(0.0, yrs_base - yrs_extra)
-lvr = (loan_amount / property_value * 100.0) if property_value > 0 else 0.0
-dti = ((loan_amount + existing_debt) / household_income) if household_income > 0 else 0.0
 
 # ── Hero Banner ───────────────────────────────────────────────────────────────
 st.markdown("""
@@ -652,61 +631,93 @@ with tab_macro:
     i3.metric("United States Inflation", macro["US"]["cpi"], macro["US"]["cpi_note"], delta_color="off")
 
 # ==============================================================================
-# TAB 7: MORTGAGE ADVISER (SIDEBAR-DRIVEN)
+# TAB 7: MORTGAGE ADVISER (CONTROLS & LVR/DTI DISPLAYED IN-TAB)
 # ==============================================================================
 with tab_mortgage:
     st.header("🏡 NZ Mortgage Adviser Suite")
-    k1, k2, k3, k4 = st.columns(4)
+    ctrl_col, main_col = st.columns([1.05, 2.35], gap="large")
+
+    with ctrl_col:
+        st.markdown('<div class="panel-box">', unsafe_allow_html=True)
+        st.markdown("### ⚙️ Mortgage Controls")
+        property_value = st.number_input("Property Value (NZ$)", 100_000, 5_000_000, 1_000_000, 25_000, key="adv_prop_val")
+        deposit_amount = st.number_input("Deposit / Equity (NZ$)", 0, property_value, 100_000, 10_000, key="adv_deposit")
+        loan_amount = max(0, property_value - deposit_amount)
+        st.markdown(f"**Loan Amount:** `NZ${loan_amount:,.0f}`")
+
+        m_annual_rate = st.slider("Interest Rate (% p.a.)", 2.0, 10.0, 4.99, 0.05, key="adv_rate")
+        m_term_years = st.slider("Loan Term (Years)", 5, 30, 30, 1, key="adv_term")
+        m_freq = st.selectbox("Repayment Frequency", ["Monthly", "Fortnightly", "Weekly"], index=1, key="adv_freq")
+        m_extra_pmt = st.number_input("Extra Repayment / Period (NZ$)", 0, 10_000, 100, 25, key="adv_extra")
+
+        st.markdown("---")
+        st.markdown("### 🧾 LVR & DTI Check")
+        buyer_type = st.radio("Buyer Type", ["Owner-Occupier", "Residential Investor"], index=1, horizontal=True, key="adv_buyer")
+        is_new_build = st.checkbox("New Build (LVR exemption)", value=False, key="adv_new_build")
+        household_income = st.number_input("Gross Annual Income (NZ$)", 20_000, 1_500_000, 140_000, 5_000, key="adv_income")
+        existing_debt = st.number_input("Other Existing Debt (NZ$)", 0, 5_000_000, 0, 10_000, key="adv_debt")
+        st.caption("LVR = Loan ÷ Property Value. Raw DTI = (Loan + Other Debt) ÷ Gross Income.")
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    base_pmt, df_base, yrs_base, int_base = build_schedule(loan_amount, m_annual_rate, m_term_years, 0.0, m_freq)
+    _, df_extra, yrs_extra, int_extra = build_schedule(loan_amount, m_annual_rate, m_term_years, float(m_extra_pmt), m_freq)
+    interest_saved = max(0.0, int_base - int_extra)
+    years_saved = max(0.0, yrs_base - yrs_extra)
+    lvr = (loan_amount / property_value * 100.0) if property_value > 0 else 0.0
+    dti = ((loan_amount + existing_debt) / household_income) if household_income > 0 else 0.0
     lvr_limit = 80.0 if buyer_type == "Owner-Occupier" else 70.0
     lvr_color = "#15803D" if (is_new_build or lvr <= lvr_limit) else "#D96B43"
-    k1.markdown(f'<div class="kpi-card"><div class="kpi-label">Min {m_freq} Payment</div><div class="kpi-value">NZ${base_pmt:,.0f}</div><div class="kpi-sub">{m_annual_rate:.2f}% · {m_term_years} yrs</div></div>', unsafe_allow_html=True)
-    k2.markdown(f'<div class="kpi-card"><div class="kpi-label">Total Interest</div><div class="kpi-value">NZ${int_base:,.0f}</div><div class="kpi-sub">Standard schedule</div></div>', unsafe_allow_html=True)
-    k3.markdown(f'<div class="kpi-card"><div class="kpi-label">Interest Saved</div><div class="kpi-value" style="color:#15803D;">NZ${interest_saved:,.0f}</div><div class="kpi-sub">{years_saved:.1f} yrs shaved</div></div>', unsafe_allow_html=True)
-    k4.markdown(f'<div class="kpi-card"><div class="kpi-label">LVR | DTI</div><div class="kpi-value" style="color:{lvr_color};">{lvr:.1f}% | {dti:.1f}x</div><div class="kpi-sub">Deposit {(100-lvr):.1f}%</div></div>', unsafe_allow_html=True)
 
-    st.write("")
-    mt1, mt2, mt3 = st.tabs(["Charts & CSV", "Rate Stress Test", "LVR & DTI Check"])
-    with mt1:
-        c1, c2 = st.columns(2)
-        with c1:
-            if HAS_PLOTLY:
-                fig_bal = go.Figure()
-                fig_bal.add_trace(go.Scatter(x=df_base["Year"], y=df_base["Balance"], mode="lines", name="Standard", line=dict(color="#64748B", dash="dash")))
-                fig_bal.add_trace(go.Scatter(x=df_extra["Year"], y=df_extra["Balance"], mode="lines", name="+Extra", line=dict(color="#1D4ED8", width=3)))
-                fig_bal.update_layout(title="Remaining Balance", paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF", font=dict(color="#0F172A"), yaxis=dict(gridcolor="#E2E8F0", tickprefix="$"), xaxis=dict(gridcolor="#E2E8F0"))
-                st.plotly_chart(fig_bal, use_container_width=True)
-            else:
-                st.line_chart(pd.DataFrame({"Standard": df_base.set_index("Year")["Balance"], "+Extra": df_extra.set_index("Year")["Balance"]}))
-        with c2:
-            df_yr = df_extra.assign(WholeYear=np.ceil(df_extra["Year"]).astype(int)).groupby("WholeYear", as_index=False)[["Principal", "Interest"]].sum()
-            if HAS_PLOTLY:
-                fig_mix = go.Figure()
-                fig_mix.add_trace(go.Bar(x=df_yr["WholeYear"], y=df_yr["Principal"], name="Principal", marker_color="#1D4ED8"))
-                fig_mix.add_trace(go.Bar(x=df_yr["WholeYear"], y=df_yr["Interest"], name="Interest", marker_color="#D96B43"))
-                fig_mix.update_layout(title="Annual Principal vs. Interest", barmode="stack", paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF", font=dict(color="#0F172A"), yaxis=dict(gridcolor="#E2E8F0", tickprefix="$"), xaxis=dict(gridcolor="#E2E8F0"))
-                st.plotly_chart(fig_mix, use_container_width=True)
-            else:
-                st.bar_chart(df_yr.set_index("WholeYear")[["Principal", "Interest"]])
+    with main_col:
+        k1, k2, k3, k4 = st.columns(4)
+        k1.markdown(f'<div class="kpi-card"><div class="kpi-label">Min {m_freq} Payment</div><div class="kpi-value">NZ${base_pmt:,.0f}</div><div class="kpi-sub">{m_annual_rate:.2f}% · {m_term_years} yrs</div></div>', unsafe_allow_html=True)
+        k2.markdown(f'<div class="kpi-card"><div class="kpi-label">Total Interest</div><div class="kpi-value">NZ${int_base:,.0f}</div><div class="kpi-sub">Standard schedule</div></div>', unsafe_allow_html=True)
+        k3.markdown(f'<div class="kpi-card"><div class="kpi-label">Interest Saved</div><div class="kpi-value" style="color:#15803D;">NZ${interest_saved:,.0f}</div><div class="kpi-sub">{years_saved:.1f} yrs shaved</div></div>', unsafe_allow_html=True)
+        k4.markdown(f'<div class="kpi-card"><div class="kpi-label">LVR | DTI</div><div class="kpi-value" style="color:{lvr_color};">{lvr:.1f}% | {dti:.1f}x</div><div class="kpi-sub">Deposit {(100-lvr):.1f}%</div></div>', unsafe_allow_html=True)
 
-        summary_df = df_extra.assign(YearInt=np.ceil(df_extra["Year"]).astype(int)).groupby("YearInt", as_index=False).agg(
-            Principal=("Principal", "sum"), Interest=("Interest", "sum"), Ending_Balance=("Balance", "last")
-        )
-        st.download_button("Download Amortization CSV", summary_df.to_csv(index=False).encode("utf-8"), "mortgage_schedule.csv", "text/csv")
+        st.write("")
+        mt1, mt2, mt3 = st.tabs(["Charts & CSV", "Rate Stress Test", "LVR & DTI Check"])
+        with mt1:
+            c1, c2 = st.columns(2)
+            with c1:
+                if HAS_PLOTLY:
+                    fig_bal = go.Figure()
+                    fig_bal.add_trace(go.Scatter(x=df_base["Year"], y=df_base["Balance"], mode="lines", name="Standard", line=dict(color="#64748B", dash="dash")))
+                    fig_bal.add_trace(go.Scatter(x=df_extra["Year"], y=df_extra["Balance"], mode="lines", name="+Extra", line=dict(color="#1D4ED8", width=3)))
+                    fig_bal.update_layout(title="Remaining Balance", paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF", font=dict(color="#0F172A"), yaxis=dict(gridcolor="#E2E8F0", tickprefix="$"), xaxis=dict(gridcolor="#E2E8F0"))
+                    st.plotly_chart(fig_bal, use_container_width=True)
+                else:
+                    st.line_chart(pd.DataFrame({"Standard": df_base.set_index("Year")["Balance"], "+Extra": df_extra.set_index("Year")["Balance"]}))
+            with c2:
+                df_yr = df_extra.assign(WholeYear=np.ceil(df_extra["Year"]).astype(int)).groupby("WholeYear", as_index=False)[["Principal", "Interest"]].sum()
+                if HAS_PLOTLY:
+                    fig_mix = go.Figure()
+                    fig_mix.add_trace(go.Bar(x=df_yr["WholeYear"], y=df_yr["Principal"], name="Principal", marker_color="#1D4ED8"))
+                    fig_mix.add_trace(go.Bar(x=df_yr["WholeYear"], y=df_yr["Interest"], name="Interest", marker_color="#D96B43"))
+                    fig_mix.update_layout(title="Annual Principal vs. Interest", barmode="stack", paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF", font=dict(color="#0F172A"), yaxis=dict(gridcolor="#E2E8F0", tickprefix="$"), xaxis=dict(gridcolor="#E2E8F0"))
+                    st.plotly_chart(fig_mix, use_container_width=True)
+                else:
+                    st.bar_chart(df_yr.set_index("WholeYear")[["Principal", "Interest"]])
 
-    with mt2:
-        shocks = [-0.50, -0.25, 0.0, 0.25, 0.50, 1.00, 1.50]
-        rows = []
-        for s in shocks:
-            r_test = max(0.5, m_annual_rate + s)
-            pmt_t, _, _, tot_i = build_schedule(loan_amount, r_test, m_term_years, 0.0, m_freq)
-            rows.append({"Shock": f"{s:+.2f}%", "Rate": r_test, "Payment": pmt_t, "Diff": pmt_t - base_pmt, "Total Interest": tot_i})
-        st.dataframe(pd.DataFrame(rows).style.format({"Rate": "{:.2f}%", "Payment": "${:,.0f}", "Diff": "${:+,.0f}", "Total Interest": "${:,.0f}"}), use_container_width=True)
+            summary_df = df_extra.assign(YearInt=np.ceil(df_extra["Year"]).astype(int)).groupby("YearInt", as_index=False).agg(
+                Principal=("Principal", "sum"), Interest=("Interest", "sum"), Ending_Balance=("Balance", "last")
+            )
+            st.download_button("Download Amortization CSV", summary_df.to_csv(index=False).encode("utf-8"), "mortgage_schedule.csv", "text/csv")
 
-    with mt3:
-        max_dti = 6.0 if buyer_type == "Owner-Occupier" else 7.0
-        ca, cb = st.columns(2)
-        ca.markdown(f'<div class="{"good-card" if (is_new_build or lvr <= lvr_limit) else "warn-card"}"><strong>LVR: {lvr:.1f}%</strong><br>Standard {buyer_type} cap: {lvr_limit:.0f}% (new builds exempt).</div>', unsafe_allow_html=True)
-        cb.markdown(f'<div class="{"good-card" if dti <= max_dti else "warn-card"}"><strong>DTI: {dti:.2f}x</strong><br>Typical {buyer_type} guideline: {max_dti:.0f}x gross income.</div>', unsafe_allow_html=True)
+        with mt2:
+            shocks = [-0.50, -0.25, 0.0, 0.25, 0.50, 1.00, 1.50]
+            rows = []
+            for s in shocks:
+                r_test = max(0.5, m_annual_rate + s)
+                pmt_t, _, _, tot_i = build_schedule(loan_amount, r_test, m_term_years, 0.0, m_freq)
+                rows.append({"Shock": f"{s:+.2f}%", "Rate": r_test, "Payment": pmt_t, "Diff": pmt_t - base_pmt, "Total Interest": tot_i})
+            st.dataframe(pd.DataFrame(rows).style.format({"Rate": "{:.2f}%", "Payment": "${:,.0f}", "Diff": "${:+,.0f}", "Total Interest": "${:,.0f}"}), use_container_width=True)
+
+        with mt3:
+            max_dti = 6.0 if buyer_type == "Owner-Occupier" else 7.0
+            ca, cb = st.columns(2)
+            ca.markdown(f'<div class="{"good-card" if (is_new_build or lvr <= lvr_limit) else "warn-card"}"><strong>LVR: {lvr:.1f}%</strong><br>Standard {buyer_type} cap: {lvr_limit:.0f}% (new builds exempt).</div>', unsafe_allow_html=True)
+            cb.markdown(f'<div class="{"good-card" if dti <= max_dti else "warn-card"}"><strong>DTI: {dti:.2f}x</strong><br>Typical {buyer_type} guideline: {max_dti:.0f}x gross income.</div>', unsafe_allow_html=True)
 
 # ==============================================================================
 # TAB 8: VALUATION, CREDIT, DERIVATIVES, MONTE CARLO & LIBRARY
