@@ -6,12 +6,12 @@ import requests
 import streamlit as st
 import yfinance as yf
 from bs4 import BeautifulSoup
-
-base = "dark"
-primaryColor = "#38BDF8"
-backgroundColor = "#0B1020"
-secondaryBackgroundColor = "#121A2F"
-textColor = "#F8FAFC"
+[theme]
+base = "light"
+primaryColor = "#1D4ED8"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F8FAFC"
+textColor = "#0F172A"
 
 # Plotly import with graceful fallback
 try:
