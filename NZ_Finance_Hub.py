@@ -1,14 +1,61 @@
+import math
+import re
+import numpy as np
+import pandas as pd
+import requests
 import streamlit as st
 import yfinance as yf
-import pandas as pd
-import numpy as np
-import requests
 from bs4 import BeautifulSoup
-import re
 
-# --- PAGE CONFIGURATION ---
-st.set_page_config(page_title="NZ & Global Financial Hub", layout="wide")
-st.title("NZ & Global Financial Analytics Dashboard")
+# Plotly import with graceful fallback
+try:
+    import plotly.graph_objects as go
+    HAS_PLOTLY = True
+except ModuleNotFoundError:
+    go = None
+    HAS_PLOTLY = False
+
+# ── Page Config & Dark Slate Theme ────────────────────────────────────────────
+st.set_page_config(
+    page_title="NZ & Global Financial Hub",
+    page_icon="🏡",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+st.markdown("""
+<style>
+    .stApp { background-color: #0B1020; color: #F8FAFC; }
+    section[data-testid="stSidebar"] { background-color: #111827; border-right: 1px solid #1E293B; }
+    .hero-box {
+        background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%);
+        border: 1px solid #334155; border-radius: 16px; padding: 22px 26px; margin-bottom: 18px;
+    }
+    .kpi-card {
+        background-color: #121A2F; border: 1px solid #24324A; border-radius: 14px;
+        padding: 15px 16px; text-align: center;
+    }
+    .kpi-label { font-size: 0.78rem; color: #94A3B8; text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-value { font-size: 1.45rem; font-weight: 700; color: #F8FAFC; margin-top: 4px; }
+    .kpi-sub { font-size: 0.76rem; color: #38BDF8; margin-top: 4px; }
+    .info-card {
+        background-color: #121A2F; border-left: 4px solid #38BDF8;
+        border-radius: 10px; padding: 14px 18px; margin-bottom: 12px;
+    }
+    .warn-card {
+        background-color: #1E1B2E; border-left: 4px solid #FBBF24;
+        border-radius: 10px; padding: 14px 18px; margin-bottom: 12px;
+    }
+    .good-card {
+        background-color: #0F2323; border-left: 4px solid #10B981;
+        border-radius: 10px; padding: 14px 18px; margin-bottom: 12px;
+    }
+    .footer {
+        text-align: center; color: #64748B; font-size: 0.85rem;
+        padding: 22px 0 10px 0; border-top: 1px solid #1E293B; margin-top: 32px;
+    }
+</style>
+""", unsafe_allow_html=True)
 
 HEADERS = {
     "User-Agent": (
@@ -16,43 +63,84 @@ HEADERS = {
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/124.0.0.0 Safari/537.36"
     ),
-    "Accept-Language": "en-NZ,en;q=0.9"
+    "Accept-Language": "en-NZ,en;q=0.9",
 }
 
-# ==============================================================================
-# CACHED LIVE SCRAPERS (FOREX & CENTRAL BANKS / INFLATION)
-# ==============================================================================
+# ── Shared Reference Data ─────────────────────────────────────────────────────
+RISK_MATRIX = [
+    ("Equities", "Beta, Volatility, Factor Exposure, VaR, Expected Shortfall"),
+    ("Fixed Income", "DV01, Duration, Convexity, Key Rate Duration, Spread DV01"),
+    ("FX", "Currency Exposure, FX Delta, FX VaR, Stress Loss"),
+    ("Commodities", "Price Sensitivity, Curve Risk, Basis Risk, Commodity VaR"),
+    ("Derivatives", "Delta, Gamma, Vega, Theta, Rho, Volatility Exposure"),
+]
+
+AGENT_ROLES = [
+    ("Macro & Rates", "Macro regime agent"),
+    ("Macro & Rates", "Yield curve agent"),
+    ("Macro & Rates", "Interest rate strategist"),
+    ("Macro & Rates", "Inflation nowcasting agent"),
+    ("Macro & Rates", "FX carry agent"),
+    ("Valuation & Equity", "DCF scenario agent"),
+    ("Valuation & Equity", "Earnings quality agent"),
+    ("Credit & Risk", "Credit risk agent"),
+    ("Credit & Risk", "VaR stress-test agent"),
+    ("Treasury & Capital", "Basel compliance agent"),
+]
+
+QUANT_MODELS = [
+    ("Option Pricing", "Black-Scholes, Binomial Tree", "European/American option valuation"),
+    ("Volatility", "EWMA, GARCH, SABR", "Conditional variance & smile modeling"),
+    ("Credit Risk", "Merton, PD/LGD/EAD", "Default & recovery estimation"),
+    ("Portfolio", "Markowitz, Risk Parity", "Allocation & covariance budgeting"),
+    ("Stress Testing", "Historical, Reverse Stress", "Tail-loss resilience checks"),
+]
+
+TOOLS_DIRECTORY = [
+    ("Screeners", "Finviz", "Valuation & technical filters"),
+    ("Fundamentals", "Yahoo Finance / Koyfin", "Statements & ratios"),
+    ("Filings", "SEC EDGAR / AlphaSense", "Primary disclosures"),
+    ("Institutional", "Bloomberg / FactSet / LSEG", "Enterprise terminals"),
+    ("Dividends", "Simply Safe Dividends", "Payout & coverage checks"),
+]
+
+BOOK_SHELVES = [
+    ("Investing & Sizing", "The Gorilla Game, Advanced Portfolio Management, The Investing Mind, Alpha Trader"),
+    ("Psychology & Decisions", "Thinking, Fast and Slow, Influence, Range, Seeing What Others Don't"),
+    ("Banking & Business", "The House of Morgan, Titan, Biography of a Bank, Made in America"),
+    ("Crises & Risk", "Against the Gods, When Genius Failed, Too Big to Fail, Stress Test"),
+]
+
+# ── Cached Live Scrapers ──────────────────────────────────────────────────────
 @st.cache_data(ttl=1800, show_spinner=False)
 def scrape_lotus_fx(currency_code: str):
     """Attempts to scrape live currency rate from Lotus FX NZ website."""
-    url = "https://lotusfx.com"
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=10)
+        resp = requests.get("https://lotusfx.com", headers=HEADERS, timeout=10)
         resp.raise_for_status()
-        soup = BeautifulSoup(resp.text, "html.parser")
-        text = soup.get_text(" ", strip=True)
+        text = BeautifulSoup(resp.text, "html.parser").get_text(" ", strip=True)
         match = re.search(rf"\b{currency_code}\b[^\d]{{0,30}}(\d+\.\d{{2,4}})", text)
         if match:
             return float(match.group(1)), "Live Scraped"
     except Exception:
         pass
     return None, "Fallback Estimate"
+
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def scrape_no1_currency(currency_code: str):
     """Attempts to scrape live currency rate from No. 1 Currency NZ website."""
-    url = "https://no1currency.co.nz"
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=10)
+        resp = requests.get("https://no1currency.co.nz", headers=HEADERS, timeout=10)
         resp.raise_for_status()
-        soup = BeautifulSoup(resp.text, "html.parser")
-        text = soup.get_text(" ", strip=True)
+        text = BeautifulSoup(resp.text, "html.parser").get_text(" ", strip=True)
         match = re.search(rf"\b{currency_code}\b[^\d]{{0,30}}(\d+\.\d{{2,4}})", text)
         if match:
             return float(match.group(1)), "Live Scraped"
     except Exception:
         pass
     return None, "Fallback Estimate"
+
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def scrape_macro_indicators():
@@ -61,21 +149,20 @@ def scrape_macro_indicators():
         "NZ": {
             "ocr": "3.00%", "ocr_note": "Verified Dec 2026 (RBNZ)",
             "cpi": "3.7%", "cpi_note": "Sept 2026 YoY (Stats NZ)",
-            "url": "https://rbnz.govt.nz"
+            "url": "https://rbnz.govt.nz",
         },
         "AU": {
             "ocr": "4.85%", "ocr_note": "Verified Dec 2026 (RBA)",
             "cpi": "4.9%", "cpi_note": "Oct 2026 YoY (ABS)",
-            "url": "https://rba.gov.au"
+            "url": "https://rba.gov.au",
         },
         "US": {
             "ocr": "4.00% - 4.25%", "ocr_note": "Verified Dec 2026 (FOMC)",
             "cpi": "3.7%", "cpi_note": "Nov 2026 YoY (BLS)",
-            "url": "https://newyorkfed.org"
-        }
+            "url": "https://newyorkfed.org",
+        },
     }
 
-    # 1. Scrape RBNZ Homepage (Contains both OCR and Inflation)
     try:
         r = requests.get("https://rbnz.govt.nz", headers=HEADERS, timeout=10)
         text = BeautifulSoup(r.text, "html.parser").get_text(" ", strip=True)
@@ -90,7 +177,6 @@ def scrape_macro_indicators():
     except Exception:
         pass
 
-    # 2. Scrape RBA Homepage (Contains both Cash Rate Target and CPI Inflation)
     try:
         r = requests.get("https://rba.gov.au", headers=HEADERS, timeout=10)
         text = BeautifulSoup(r.text, "html.parser").get_text(" ", strip=True)
@@ -105,7 +191,6 @@ def scrape_macro_indicators():
     except Exception:
         pass
 
-    # 3. Scrape NY Fed (Fed Funds Target Range) & US BLS (CPI Inflation)
     try:
         r_fed = requests.get("https://newyorkfed.org", headers=HEADERS, timeout=10)
         text_fed = BeautifulSoup(r_fed.text, "html.parser").get_text(" ", strip=True)
@@ -125,32 +210,110 @@ def scrape_macro_indicators():
 
     return data
 
-# --- NAVIGATION TABS ---
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-    "📈 Stocks (NZX/ASX/US) & Risk",
-    "🧮 Financial Calculators",
-    "NZ Income Tax (PAYE)",
-    "💱 Forex & Remittance (Live)",
-    "🏦 KiwiSaver & Funds",
-    "🏛️ OCR & Inflation (NZ/AU/US)"
+
+# ── Core Mortgage Helper ──────────────────────────────────────────────────────
+def build_schedule(principal: float, annual_rate_pct: float, term_years: int, extra_per_period: float, freq: str):
+    ppy = {"Monthly": 12, "Fortnightly": 26, "Weekly": 52}[freq]
+    r = (annual_rate_pct / 100.0) / ppy
+    n = int(term_years * ppy)
+    base_pmt = (principal / n) if r == 0 else principal * (r * (1 + r) ** n) / ((1 + r) ** n - 1)
+
+    bal = principal
+    rows = []
+    cum_int = cum_prin = 0.0
+    for p in range(1, n + 1):
+        if bal <= 0:
+            break
+        interest = bal * r
+        pmt = min(base_pmt + extra_per_period, bal + interest)
+        prin_paid = max(0.0, pmt - interest)
+        bal = max(0.0, bal - prin_paid)
+        cum_int += interest
+        cum_prin += prin_paid
+        rows.append({
+            "Period": p, "Year": p / ppy, "Payment": pmt,
+            "Principal": prin_paid, "Interest": interest, "Balance": bal,
+            "CumInterest": cum_int, "CumPrincipal": cum_prin,
+        })
+    df = pd.DataFrame(rows)
+    years_to_payoff = (len(df) / ppy) if len(df) else 0.0
+    return base_pmt, df, years_to_payoff, cum_int
+
+
+# ── Sidebar Mortgage Controls ─────────────────────────────────────────────────
+with st.sidebar:
+    st.markdown("## ⚙️ Mortgage Controls")
+    property_value = st.number_input("Property Value (NZ$)", 100_000, 5_000_000, 800_000, 25_000)
+    deposit_amount = st.number_input("Deposit / Equity (NZ$)", 0, property_value, 160_000, 10_000)
+    loan_amount = max(0, property_value - deposit_amount)
+    st.markdown(f"**Loan Amount:** `NZ${loan_amount:,.0f}`")
+
+    m_annual_rate = st.slider("Interest Rate (% p.a.)", 2.0, 10.0, 4.99, 0.05)
+    m_term_years = st.slider("Loan Term (Years)", 5, 30, 30, 1)
+    m_freq = st.selectbox("Repayment Frequency", ["Monthly", "Fortnightly", "Weekly"], index=1)
+    m_extra_pmt = st.number_input("Extra Repayment / Period (NZ$)", 0, 10_000, 100, 25)
+
+    st.markdown("---")
+    st.markdown("### 🧾 LVR & DTI Check")
+    buyer_type = st.radio("Buyer Type", ["Owner-Occupier", "Residential Investor"], horizontal=True)
+    is_new_build = st.checkbox("New Build (LVR exemption)", value=False)
+    household_income = st.number_input("Gross Annual Income (NZ$)", 20_000, 1_500_000, 140_000, 5_000)
+    existing_debt = st.number_input("Other Existing Debt (NZ$)", 0, 5_000_000, 0, 10_000)
+
+# Compute mortgage KPIs
+base_pmt, df_base, yrs_base, int_base = build_schedule(loan_amount, m_annual_rate, m_term_years, 0.0, m_freq)
+_, df_extra, yrs_extra, int_extra = build_schedule(loan_amount, m_annual_rate, m_term_years, float(m_extra_pmt), m_freq)
+interest_saved = max(0.0, int_base - int_extra)
+years_saved = max(0.0, yrs_base - yrs_extra)
+lvr = (loan_amount / property_value * 100.0) if property_value > 0 else 0.0
+dti = ((loan_amount + existing_debt) / household_income) if household_income > 0 else 0.0
+
+# ── Hero Banner ───────────────────────────────────────────────────────────────
+st.markdown("""
+<div class="hero-box">
+    <h1 style="margin:0; font-size:1.95rem; color:#F8FAFC;">🏡 NZ & Global Financial Analytics Dashboard</h1>
+    <p style="margin:6px 0 0 0; color:#CBD5E1;">
+        Live NZX/ASX/US equities, NZ Forex &amp; Remittance, RBNZ/RBA/Fed OCR &amp; CPI, PAYE Tax, KiwiSaver, Mortgage Adviser, and Quant Risk Labs.
+    </p>
+</div>
+""", unsafe_allow_html=True)
+
+if not HAS_PLOTLY:
+    st.caption("ℹ️ `plotly` is not installed in this environment — using built-in Streamlit charts as fallback. Run `python -m pip install plotly` for interactive Plotly charts.")
+
+# ── Top Navigation Tabs ───────────────────────────────────────────────────────
+(
+    tab_stocks,
+    tab_calcs,
+    tab_tax,
+    tab_fx,
+    tab_ks,
+    tab_macro,
+    tab_mortgage,
+    tab_quant,
+) = st.tabs([
+    "📈 Stocks & Risk",
+    "🧮 Calculators",
+    "NZ PAYE Tax",
+    "💱 Forex (Live)",
+    "🏦 KiwiSaver",
+    "🏛️ OCR & CPI",
+    "🏡 Mortgage Adviser",
+    "🔬 Valuation, Risk & Quant",
 ])
 
 # ==============================================================================
 # TAB 1: NZX, ASX, US SHARE PRICES, OHLC, VOLUME, BETA & SHARPE RATIO
 # ==============================================================================
-with tab1:
+with tab_stocks:
     st.header("Share Prices (OHLC & Volume), Beta & Sharpe Ratio")
     st.caption("Use `.NZ` for NZX (e.g., `AIR.NZ`, `FPH.NZ`), `.AX` for ASX (e.g., `BHP.AX`, `CBA.AX`), and standard tickers for US (e.g., `AAPL`, `MSFT`).")
-    
+
     col1, col2, col3, col4 = st.columns(4)
-    with col1:
-        ticker = st.text_input("Stock Ticker", value="FPH.NZ")
-    with col2:
-        benchmark = st.text_input("Benchmark Ticker", value="^NZ50", help="Use ^NZ50 for NZX, ^AXJO for ASX, ^GSPC for S&P 500")
-    with col3:
-        period = st.selectbox("Time Period", ["6mo", "1y", "2y", "5y"], index=1)
-    with col4:
-        risk_free_rate = st.number_input("Risk-Free Rate (%)", value=3.00, step=0.25) / 100
+    ticker = col1.text_input("Stock Ticker", value="FPH.NZ")
+    benchmark = col2.text_input("Benchmark Ticker", value="^NZ50", help="Use ^NZ50 for NZX, ^AXJO for ASX, ^GSPC for S&P 500")
+    period = col3.selectbox("Time Period", ["6mo", "1y", "2y", "5y"], index=1)
+    risk_free_rate = col4.number_input("Risk-Free Rate (%)", value=3.00, step=0.25) / 100
 
     if st.button("Analyze Stock", key="stock_btn"):
         try:
@@ -165,21 +328,19 @@ with tab1:
                 if isinstance(bench_df.columns, pd.MultiIndex):
                     bench_df.columns = bench_df.columns.get_level_values(0)
 
-                stock_df['Typical_Price'] = (stock_df['High'] + stock_df['Low'] + stock_df['Close']) / 3
-                stock_df['Dollar_Volume'] = stock_df['Close'] * stock_df['Volume']
-                vwap = (stock_df['Typical_Price'] * stock_df['Volume']).sum() / stock_df['Volume'].sum()
+                stock_df["Typical_Price"] = (stock_df["High"] + stock_df["Low"] + stock_df["Close"]) / 3
+                stock_df["Dollar_Volume"] = stock_df["Close"] * stock_df["Volume"]
+                vwap = (stock_df["Typical_Price"] * stock_df["Volume"]).sum() / stock_df["Volume"].sum()
 
-                stock_ret = stock_df['Close'].pct_change().dropna()
-                bench_ret = bench_df['Close'].pct_change().dropna()
-                
-                aligned = pd.concat([stock_ret, bench_ret], axis=1, join='inner').dropna()
-                aligned.columns = ['Stock', 'Benchmark']
+                stock_ret = stock_df["Close"].pct_change().dropna()
+                bench_ret = bench_df["Close"].pct_change().dropna()
+                aligned = pd.concat([stock_ret, bench_ret], axis=1, join="inner").dropna()
+                aligned.columns = ["Stock", "Benchmark"]
 
-                ann_return = aligned['Stock'].mean() * 252
-                ann_vol = aligned['Stock'].std() * np.sqrt(252)
+                ann_return = aligned["Stock"].mean() * 252
+                ann_vol = aligned["Stock"].std() * np.sqrt(252)
                 sharpe_ratio = (ann_return - risk_free_rate) / ann_vol if ann_vol != 0 else 0
-
-                cov_matrix = np.cov(aligned['Stock'], aligned['Benchmark'])
+                cov_matrix = np.cov(aligned["Stock"], aligned["Benchmark"])
                 beta = cov_matrix[0, 1] / cov_matrix[1, 1] if cov_matrix[1, 1] != 0 else 0
 
                 latest = stock_df.iloc[-1]
@@ -191,22 +352,26 @@ with tab1:
                 m5.metric("Sharpe Ratio", f"{sharpe_ratio:.2f}")
 
                 st.subheader(f"{ticker} Closing Price Trend")
-                st.line_chart(stock_df['Close'])
+                if HAS_PLOTLY:
+                    fig_s = go.Figure(go.Scatter(x=stock_df.index, y=stock_df["Close"], mode="lines", name=ticker, line=dict(color="#38BDF8", width=2)))
+                    fig_s.update_layout(paper_bgcolor="#121A2F", plot_bgcolor="#121A2F", font=dict(color="#E2E8F0"), yaxis=dict(gridcolor="#1E293B", tickprefix="$"), xaxis=dict(gridcolor="#1E293B"))
+                    st.plotly_chart(fig_s, use_container_width=True)
+                else:
+                    st.line_chart(stock_df["Close"])
 
                 st.subheader("Recent OHLC & Volume-Price Data")
-                display_df = stock_df[['Open', 'High', 'Low', 'Close', 'Volume', 'Dollar_Volume']].tail(10).sort_index(ascending=False)
+                display_df = stock_df[["Open", "High", "Low", "Close", "Volume", "Dollar_Volume"]].tail(10).sort_index(ascending=False)
                 st.dataframe(display_df.style.format({
-                    'Open': '${:.2f}', 'High': '${:.2f}', 'Low': '${:.2f}',
-                    'Close': '${:.2f}', 'Volume': '{:,.0f}', 'Dollar_Volume': '${:,.0f}'
+                    "Open": "${:.2f}", "High": "${:.2f}", "Low": "${:.2f}",
+                    "Close": "${:.2f}", "Volume": "{:,.0f}", "Dollar_Volume": "${:,.0f}",
                 }), use_container_width=True)
-
         except Exception as e:
             st.error(f"Error fetching market data: {e}")
 
 # ==============================================================================
-# TAB 2: COMPLETE FINANCIAL CALCULATOR SUITE (TVM, COMPOUND INTEREST, EMI, INFLATION)
+# TAB 2: FINANCIAL CALCULATOR SUITE
 # ==============================================================================
-with tab2:
+with tab_calcs:
     st.header("🧮 Financial Calculator Suite")
     calc_mode = st.radio(
         "Select Financial Calculator",
@@ -214,278 +379,153 @@ with tab2:
             "📈 Future Value & Compound Interest",
             "🏠 Loan / Mortgage EMI Calculator",
             "💸 Yearly Inflation & Purchasing Power",
-            "⏳ Present Value (PV) & Discounting"
+            "⏳ Present Value (PV) & Discounting",
         ],
-        horizontal=True
+        horizontal=True,
     )
     st.divider()
 
-    # --------------------------------------------------------------------------
-    # 1. FUTURE VALUE & COMPOUND INTEREST CALCULATOR
-    # --------------------------------------------------------------------------
     if calc_mode == "📈 Future Value & Compound Interest":
-        st.subheader("Future Value & Compound Interest Calculator")
         c1, c2 = st.columns([1, 1.4])
-
         with c1:
             pv = st.number_input("Initial Principal ($)", value=10000.0, step=500.0)
             pmt = st.number_input("Regular Contribution ($)", value=500.0, step=50.0)
             contrib_freq = st.selectbox("Contribution Frequency", ["Monthly (12/yr)", "Fortnightly (26/yr)", "Weekly (52/yr)", "Annually (1/yr)"])
             comp_freq = st.selectbox("Compounding Frequency", ["Monthly (12/yr)", "Quarterly (4/yr)", "Semi-Annually (2/yr)", "Annually (1/yr)", "Daily (365/yr)"])
-            annual_rate = st.number_input("Annual Interest / Return Rate (%)", value=8.0, step=0.25) / 100
+            c_rate = st.number_input("Annual Interest / Return Rate (%)", value=8.0, step=0.25) / 100
             years = st.number_input("Investment Period (Years)", value=15, min_value=1, max_value=50)
             timing = st.radio("Deposit Timing", ["End of Period (Ordinary)", "Beginning of Period (Annuity Due)"], horizontal=True)
 
-        freq_map = {
-            "Monthly (12/yr)": 12,
-            "Fortnightly (26/yr)": 26,
-            "Weekly (52/yr)": 52,
-            "Quarterly (4/yr)": 4,
-            "Semi-Annually (2/yr)": 2,
-            "Annually (1/yr)": 1,
-            "Daily (365/yr)": 365
-        }
-        p_per_yr = freq_map[contrib_freq]
-        c_per_yr = freq_map[comp_freq]
+        freq_map = {"Monthly (12/yr)": 12, "Fortnightly (26/yr)": 26, "Weekly (52/yr)": 52, "Quarterly (4/yr)": 4, "Semi-Annually (2/yr)": 2, "Annually (1/yr)": 1, "Daily (365/yr)": 365}
+        p_per_yr, c_per_yr = freq_map[contrib_freq], freq_map[comp_freq]
         when = 1 if "Beginning" in timing else 0
+        eff_rate = (1 + c_rate / c_per_yr) ** (c_per_yr / p_per_yr) - 1 if c_rate > 0 else 0
 
-        # Effective rate per contribution period
-        eff_rate_per_period = (1 + annual_rate / c_per_yr) ** (c_per_yr / p_per_yr) - 1 if annual_rate > 0 else 0
-
-        # Build year-by-year compounding schedule
-        schedule = []
-        balance = pv
-        total_principal = pv
+        schedule, balance, total_principal = [], pv, pv
         for yr in range(1, years + 1):
             for _ in range(p_per_yr):
-                if when == 1:
-                    balance = (balance + pmt) * (1 + eff_rate_per_period)
-                else:
-                    balance = balance * (1 + eff_rate_per_period) + pmt
+                balance = (balance + pmt) * (1 + eff_rate) if when == 1 else balance * (1 + eff_rate) + pmt
                 total_principal += pmt
-            schedule.append({
-                "Year": yr,
-                "Total Principal ($)": round(total_principal, 2),
-                "Compound Interest ($)": round(balance - total_principal, 2),
-                "Ending Balance ($)": round(balance, 2)
-            })
-
+            schedule.append({"Year": yr, "Total Principal ($)": round(total_principal, 2), "Compound Interest ($)": round(balance - total_principal, 2), "Ending Balance ($)": round(balance, 2)})
         sched_df = pd.DataFrame(schedule)
-        final_fv = sched_df["Ending Balance ($)"].iloc[-1]
-        final_interest = sched_df["Compound Interest ($)"].iloc[-1]
 
         with c2:
             m1, m2, m3 = st.columns(3)
-            m1.metric("Future Value (FV)", f"${final_fv:,.2f}")
+            m1.metric("Future Value (FV)", f"${sched_df['Ending Balance ($)'].iloc[-1]:,.2f}")
             m2.metric("Total Principal Paid", f"${total_principal:,.2f}")
-            m3.metric("Total Compound Interest", f"${final_interest:,.2f}")
-
+            m3.metric("Total Compound Interest", f"${sched_df['Compound Interest ($)'].iloc[-1]:,.2f}")
             st.line_chart(sched_df.set_index("Year")[["Total Principal ($)", "Ending Balance ($)"]])
-            with st.expander("View Year-by-Year Compounding Schedule"):
-                st.dataframe(sched_df.style.format({
-                    "Total Principal ($)": "${:,.2f}",
-                    "Compound Interest ($)": "${:,.2f}",
-                    "Ending Balance ($)": "${:,.2f}"
-                }), use_container_width=True)
 
-    # --------------------------------------------------------------------------
-    # 2. LOAN / MORTGAGE EMI CALCULATOR
-    # --------------------------------------------------------------------------
     elif calc_mode == "🏠 Loan / Mortgage EMI Calculator":
-        st.subheader("Loan & Mortgage EMI Calculator")
         c1, c2 = st.columns([1, 1.4])
-
         with c1:
-            loan_amount = st.number_input("Loan Principal Amount ($)", value=500000.0, step=10000.0)
-            loan_rate = st.number_input("Annual Interest Rate (%)", value=5.75, step=0.10) / 100
-            loan_years = st.number_input("Loan Term (Years)", value=30, min_value=1, max_value=40)
-            repay_freq = st.selectbox("Repayment Frequency", ["Monthly", "Fortnightly", "Weekly"])
-            extra_pmt = st.number_input("Extra Payment per Period ($)", value=0.0, step=50.0)
+            l_amt = st.number_input("Loan Principal Amount ($)", value=500000.0, step=10000.0)
+            l_rate = st.number_input("Annual Interest Rate (%)", value=5.75, step=0.10) / 100
+            l_yrs = st.number_input("Loan Term (Years)", value=30, min_value=1, max_value=40)
+            repay_freq = st.selectbox("Repayment Frequency", ["Monthly", "Fortnightly", "Weekly"], key="emi_freq")
+            extra_p = st.number_input("Extra Payment per Period ($)", value=0.0, step=50.0)
 
-        periods_yr = {"Monthly": 12, "Fortnightly": 26, "Weekly": 52}[repay_freq]
-        r_per = loan_rate / periods_yr
-        n_total = loan_years * periods_yr
+        p_yr = {"Monthly": 12, "Fortnightly": 26, "Weekly": 52}[repay_freq]
+        r_per, n_tot = l_rate / p_yr, l_yrs * p_yr
+        base_emi = l_amt * (r_per * (1 + r_per) ** n_tot) / ((1 + r_per) ** n_tot - 1) if r_per > 0 else l_amt / n_tot
+        actual_pmt = base_emi + extra_p
 
-        if r_per > 0:
-            base_emi = loan_amount * (r_per * (1 + r_per) ** n_total) / ((1 + r_per) ** n_total - 1)
-        else:
-            base_emi = loan_amount / n_total
-
-        actual_pmt = base_emi + extra_pmt
-
-        # Amortization loop
-        bal = loan_amount
-        tot_interest = 0.0
-        periods_elapsed = 0
-        yearly_amort = []
-        yr_interest = 0.0
-        yr_principal = 0.0
-
-        while bal > 0.01 and periods_elapsed < n_total:
-            periods_elapsed += 1
-            interest_charge = bal * r_per
-            principal_paid = min(bal, actual_pmt - interest_charge)
-            if principal_paid <= 0:
+        bal, tot_int, elapsed, amort = l_amt, 0.0, 0, []
+        yr_i = yr_p = 0.0
+        while bal > 0.01 and elapsed < n_tot:
+            elapsed += 1
+            ich = bal * r_per
+            ppd = min(bal, actual_pmt - ich)
+            if ppd <= 0:
                 break
-            bal -= principal_paid
-            tot_interest += interest_charge
-            yr_interest += interest_charge
-            yr_principal += principal_paid
-
-            if periods_elapsed % periods_yr == 0 or bal <= 0.01:
-                yearly_amort.append({
-                    "Year": (periods_elapsed - 1) // periods_yr + 1,
-                    "Principal Paid ($)": round(yr_principal, 2),
-                    "Interest Paid ($)": round(yr_interest, 2),
-                    "Remaining Balance ($)": round(max(0.0, bal), 2)
-                })
-                yr_interest = 0.0
-                yr_principal = 0.0
-
-        amort_df = pd.DataFrame(yearly_amort)
-        actual_years = periods_elapsed / periods_yr
+            bal -= ppd
+            tot_int += ich
+            yr_i += ich
+            yr_p += ppd
+            if elapsed % p_yr == 0 or bal <= 0.01:
+                amort.append({"Year": (elapsed - 1) // p_yr + 1, "Principal Paid ($)": round(yr_p, 2), "Interest Paid ($)": round(yr_i, 2), "Remaining Balance ($)": round(max(0.0, bal), 2)})
+                yr_i = yr_p = 0.0
+        amort_df = pd.DataFrame(amort)
 
         with c2:
             m1, m2, m3 = st.columns(3)
             m1.metric(f"{repay_freq} EMI", f"${actual_pmt:,.2f}")
-            m2.metric("Total Interest Payable", f"${tot_interest:,.2f}")
-            m3.metric("Total Repayment", f"${(loan_amount + tot_interest):,.2f}")
-
-            if extra_pmt > 0:
-                st.success(f"With ${extra_pmt:,.2f} extra per {repay_freq.lower()[:-2]}, you pay off the loan in **{actual_years:.1f} years** (saving {loan_years - actual_years:.1f} years).")
-
+            m2.metric("Total Interest Payable", f"${tot_int:,.2f}")
+            m3.metric("Total Repayment", f"${(l_amt + tot_int):,.2f}")
             st.bar_chart(amort_df.set_index("Year")[["Principal Paid ($)", "Interest Paid ($)"]])
-            with st.expander("View Yearly Amortization Schedule"):
-                st.dataframe(amort_df.style.format({
-                    "Principal Paid ($)": "${:,.2f}",
-                    "Interest Paid ($)": "${:,.2f}",
-                    "Remaining Balance ($)": "${:,.2f}"
-                }), use_container_width=True)
 
-    # --------------------------------------------------------------------------
-    # 3. YEARLY INFLATION & PURCHASING POWER CALCULATOR
-    # --------------------------------------------------------------------------
     elif calc_mode == "💸 Yearly Inflation & Purchasing Power":
-        st.subheader("Yearly Inflation & Purchasing Power Erosion Calculator")
         c1, c2 = st.columns([1, 1.4])
-
         with c1:
-            curr_amount = st.number_input("Current Cash / Expense Amount ($)", value=100000.0, step=1000.0)
-            inf_rate = st.number_input("Expected Annual Inflation Rate (%)", value=3.7, step=0.1, help="NZ CPI is ~3.7%") / 100
-            inf_years = st.number_input("Number of Years", value=10, min_value=1, max_value=50, key="inf_yrs")
-
-        inf_rows = []
-        for y in range(1, inf_years + 1):
-            future_cost = curr_amount * ((1 + inf_rate) ** y)
-            purchasing_power = curr_amount / ((1 + inf_rate) ** y)
-            inf_rows.append({
-                "Year": y,
-                "Future Cost Equivalent ($)": round(future_cost, 2),
-                "Purchasing Power in Today's $": round(purchasing_power, 2),
-                "Cumulative Inflation (%)": round(((1 + inf_rate) ** y - 1) * 100, 2)
-            })
-
-        inf_df = pd.DataFrame(inf_rows)
-        final_cost = inf_df["Future Cost Equivalent ($)"].iloc[-1]
-        final_pp = inf_df["Purchasing Power in Today's $"].iloc[-1]
-
+            curr_amt = st.number_input("Current Cash / Expense Amount ($)", value=100000.0, step=1000.0)
+            inf_rate = st.number_input("Expected Annual Inflation Rate (%)", value=3.7, step=0.1) / 100
+            inf_yrs = st.number_input("Number of Years", value=10, min_value=1, max_value=50, key="inf_yrs")
+        inf_df = pd.DataFrame([{
+            "Year": y,
+            "Future Cost Equivalent ($)": round(curr_amt * ((1 + inf_rate) ** y), 2),
+            "Purchasing Power in Today's $": round(curr_amt / ((1 + inf_rate) ** y), 2),
+            "Cumulative Inflation (%)": round(((1 + inf_rate) ** y - 1) * 100, 2),
+        } for y in range(1, inf_yrs + 1)])
         with c2:
             m1, m2, m3 = st.columns(3)
-            m1.metric(f"Cost in {inf_years} Years", f"${final_cost:,.2f}", f"+${(final_cost - curr_amount):,.0f}", delta_color="inverse")
-            m2.metric("Today's Purchasing Power", f"${final_pp:,.2f}", f"-${(curr_amount - final_pp):,.0f}", delta_color="inverse")
+            m1.metric(f"Cost in {inf_yrs} Years", f"${inf_df['Future Cost Equivalent ($)'].iloc[-1]:,.2f}")
+            m2.metric("Today's Purchasing Power", f"${inf_df['Purchasing Power in Today\'s $'].iloc[-1]:,.2f}")
             m3.metric("Cumulative Price Rise", f"{inf_df['Cumulative Inflation (%)'].iloc[-1]:.1f}%")
-
             st.line_chart(inf_df.set_index("Year")[["Future Cost Equivalent ($)", "Purchasing Power in Today's $"]])
-            with st.expander("View Year-by-Year Inflation Table"):
-                st.dataframe(inf_df.style.format({
-                    "Future Cost Equivalent ($)": "${:,.2f}",
-                    "Purchasing Power in Today's $": "${:,.2f}",
-                    "Cumulative Inflation (%)": "{:.2f}%"
-                }), use_container_width=True)
 
-    # --------------------------------------------------------------------------
-    # 4. PRESENT VALUE (PV) & DISCOUNTING CALCULATOR
-    # --------------------------------------------------------------------------
     elif calc_mode == "⏳ Present Value (PV) & Discounting":
-        st.subheader("Present Value (PV) & Discounted Cash Flow Calculator")
         c1, c2 = st.columns(2)
-
         with c1:
             fv_goal = st.number_input("Future Lump Sum Target ($)", value=250000.0, step=5000.0)
             ann_pmt = st.number_input("Plus Annual Cash Flow Received ($/yr)", value=0.0, step=1000.0)
             disc_rate = st.number_input("Discount Rate / Required Return (%)", value=7.5, step=0.25) / 100
             pv_years = st.number_input("Time Horizon (Years)", value=10, min_value=1, max_value=50, key="pv_horizon")
-
         pv_lump = fv_goal / ((1 + disc_rate) ** pv_years)
         pv_annuity = ann_pmt * ((1 - (1 + disc_rate) ** (-pv_years)) / disc_rate) if disc_rate > 0 else ann_pmt * pv_years
-        total_pv = pv_lump + pv_annuity
-
         with c2:
-            st.metric("Total Present Value (PV) Today", f"${total_pv:,.2f}")
-            st.info(
-                f"**Breakdown:**\n"
-                f"- PV of Future Lump Sum (${fv_goal:,.0f}): **${pv_lump:,.2f}**\n"
-                f"- PV of Annual Cash Flows (${ann_pmt:,.0f}/yr): **${pv_annuity:,.2f}**"
-            )
-# ==============================================================================
-# TAB 3: NZ INCOME TAX (PAYE, ACC & KIWISAVER) CALCULATOR
-# ==============================================================================
-with tab3:
-    st.header("New Zealand Income Tax & Take-Home Pay Calculator")
-    st.caption("Uses current NZ progressive income tax brackets (10.5% to 39%) + ACC Earners' Levy (1.60% up to cap).")
+            st.metric("Total Present Value (PV) Today", f"${pv_lump + pv_annuity:,.2f}")
+            st.info(f"PV of Lump Sum: **${pv_lump:,.2f}** · PV of Annuity: **${pv_annuity:,.2f}**")
 
+# ==============================================================================
+# TAB 3: NZ INCOME TAX (PAYE, ACC & KIWISAVER)
+# ==============================================================================
+with tab_tax:
+    st.header("New Zealand Income Tax & Take-Home Pay Calculator")
+    st.caption("NZ progressive income tax brackets (10.5% to 39%) + ACC Earners' Levy (1.60% up to cap).")
     tc1, tc2 = st.columns(2)
     with tc1:
         gross_income = st.number_input("Annual Gross Salary (NZD)", value=85000.0, step=1000.0)
         ks_rate = st.selectbox("KiwiSaver Employee Contribution", [0.0, 0.03, 0.04, 0.06, 0.08, 0.10], index=1, format_func=lambda x: f"{int(x*100)}%")
         has_sl = st.checkbox("Include Student Loan Repayment (12% over $24,128 threshold)")
 
-    brackets = [
-        (15600, 0.105),
-        (53500, 0.175),
-        (78100, 0.300),
-        (180000, 0.330),
-        (float('inf'), 0.390)
-    ]
-
-    tax = 0.0
-    prev_limit = 0.0
+    brackets = [(15600, 0.105), (53500, 0.175), (78100, 0.300), (180000, 0.330), (float("inf"), 0.390)]
+    tax, prev_limit = 0.0, 0.0
     for limit, rate in brackets:
         if gross_income > prev_limit:
-            taxable_in_bracket = min(gross_income, limit) - prev_limit
-            tax += taxable_in_bracket * rate
+            tax += (min(gross_income, limit) - prev_limit) * rate
             prev_limit = limit
-        else:
-            break
-
-    acc_cap = 142283.0
-    acc_levy = min(gross_income, acc_cap) * 0.016
-    ks_deduction = gross_income * ks_rate
-    sl_deduction = max(0.0, (gross_income - 24128.0) * 0.12) if has_sl else 0.0
-    net_annual = gross_income - tax - acc_levy - ks_deduction - sl_deduction
+    acc_levy = min(gross_income, 142283.0) * 0.016
+    ks_ded = gross_income * ks_rate
+    sl_ded = max(0.0, (gross_income - 24128.0) * 0.12) if has_sl else 0.0
+    net_ann = gross_income - tax - acc_levy - ks_ded - sl_ded
 
     with tc2:
-        st.subheader("Annual Breakdown")
         tax_df = pd.DataFrame({
             "Item": ["Gross Income", "PAYE Income Tax", "ACC Earners' Levy", "KiwiSaver Deduction", "Student Loan", "Net Take-Home Pay"],
-            "Annual (NZD)": [gross_income, -tax, -acc_levy, -ks_deduction, -sl_deduction, net_annual],
-            "Fortnightly (NZD)": [x / 26 for x in [gross_income, -tax, -acc_levy, -ks_deduction, -sl_deduction, net_annual]],
-            "Weekly (NZD)": [x / 52 for x in [gross_income, -tax, -acc_levy, -ks_deduction, -sl_deduction, net_annual]]
+            "Annual (NZD)": [gross_income, -tax, -acc_levy, -ks_ded, -sl_ded, net_ann],
+            "Fortnightly (NZD)": [x / 26 for x in [gross_income, -tax, -acc_levy, -ks_ded, -sl_ded, net_ann]],
+            "Weekly (NZD)": [x / 52 for x in [gross_income, -tax, -acc_levy, -ks_ded, -sl_ded, net_ann]],
         })
-        st.dataframe(tax_df.style.format({
-            "Annual (NZD)": "${:,.2f}", "Fortnightly (NZD)": "${:,.2f}", "Weekly (NZD)": "${:,.2f}"
-        }), use_container_width=True)
+        st.dataframe(tax_df.style.format({"Annual (NZD)": "${:,.2f}", "Fortnightly (NZD)": "${:,.2f}", "Weekly (NZD)": "${:,.2f}"}), use_container_width=True)
 
 # ==============================================================================
-# TAB 4: LIVE SCRAPED FOREX & REMITTANCE COMPARISON
+# TAB 4: LIVE SCRAPED FOREX & REMITTANCE
 # ==============================================================================
-with tab4:
+with tab_fx:
     st.header("💱 Live Forex & NZ Remittance Comparison")
     fc1, fc2, fc3 = st.columns([2, 2, 1])
-    with fc1:
-        nzd_amount = st.number_input("Amount to Send (NZD)", value=1000.0, step=100.0)
-    with fc2:
-        target_curr = st.selectbox("Target Currency", ["USD", "AUD", "GBP", "EUR", "INR", "NPR", "PHP"])
+    nzd_amount = fc1.number_input("Amount to Send (NZD)", value=1000.0, step=100.0)
+    target_curr = fc2.selectbox("Target Currency", ["USD", "AUD", "GBP", "EUR", "INR", "NPR", "PHP"])
     with fc3:
         st.write("")
         st.write("")
@@ -493,89 +533,46 @@ with tab4:
             scrape_lotus_fx.clear()
             scrape_no1_currency.clear()
 
-    with st.spinner(f"Fetching live NZD -> {target_curr} rates from Lotus FX, No. 1 Currency & Interbank..."):
+    with st.spinner(f"Fetching live NZD -> {target_curr} rates..."):
         try:
-            fx_ticker = f"NZD{target_curr}=X"
-            fx_data = yf.download(fx_ticker, period="1d", progress=False)
+            fx_data = yf.download(f"NZD{target_curr}=X", period="1d", progress=False)
             if isinstance(fx_data.columns, pd.MultiIndex):
                 fx_data.columns = fx_data.columns.get_level_values(0)
-            mid_rate = float(fx_data['Close'].iloc[-1])
+            mid_rate = float(fx_data["Close"].iloc[-1])
 
             lotus_rate, lotus_status = scrape_lotus_fx(target_curr)
             no1_rate, no1_status = scrape_no1_currency(target_curr)
-
             if lotus_rate is None:
                 lotus_rate = mid_rate * (1 - 0.024)
             if no1_rate is None:
                 no1_rate = mid_rate * (1 - 0.027)
 
             providers = [
-                {
-                    "Provider": "Mid-Market Interbank Rate (Benchmark)",
-                    "Rate": mid_rate,
-                    "Fee (NZD)": 0.0,
-                    "Source": "Live Market",
-                    "URL": "https://wise.com"
-                },
-                {
-                    "Provider": "Wise (Online Transfer - Lowest Fee)",
-                    "Rate": mid_rate * (1 - 0.004),
-                    "Fee (NZD)": 6.50,
-                    "Source": "Live Mid-Market",
-                    "URL": "https://wise.com"
-                },
-                {
-                    "Provider": "Lotus Foreign Exchange (NZ)",
-                    "Rate": lotus_rate,
-                    "Fee (NZD)": 0.0,
-                    "Source": lotus_status,
-                    "URL": "https://lotusfx.com"
-                },
-                {
-                    "Provider": "No. 1 Currency (NZ)",
-                    "Rate": no1_rate,
-                    "Fee (NZD)": 0.0,
-                    "Source": no1_status,
-                    "URL": "https://no1currency.co.nz"
-                },
-                {
-                    "Provider": "Major NZ Bank (Telegraphic Transfer)",
-                    "Rate": mid_rate * (1 - 0.035),
-                    "Fee (NZD)": 15.0,
-                    "Source": "Estimated Spread",
-                    "URL": "https://moneyhub.co.nz"
-                }
+                {"Provider": "Mid-Market Interbank Rate (Benchmark)", "Rate": mid_rate, "Fee (NZD)": 0.0, "Source": "Live Market", "URL": "https://wise.com"},
+                {"Provider": "Wise (Online Transfer - Lowest Fee)", "Rate": mid_rate * (1 - 0.004), "Fee (NZD)": 6.50, "Source": "Live Mid-Market", "URL": "https://wise.com"},
+                {"Provider": "Lotus Foreign Exchange (NZ)", "Rate": lotus_rate, "Fee (NZD)": 0.0, "Source": lotus_status, "URL": "https://lotusfx.com"},
+                {"Provider": "No. 1 Currency (NZ)", "Rate": no1_rate, "Fee (NZD)": 0.0, "Source": no1_status, "URL": "https://no1currency.co.nz"},
+                {"Provider": "Major NZ Bank (Telegraphic Transfer)", "Rate": mid_rate * (1 - 0.035), "Fee (NZD)": 15.0, "Source": "Estimated Spread", "URL": "https://moneyhub.co.nz"},
             ]
+            rows = [{
+                "Provider": p["Provider"],
+                f"Exchange Rate (1 NZD = {target_curr})": f"{p['Rate']:.4f}",
+                "Fee (NZD)": f"${p['Fee (NZD)']:.2f}",
+                f"Recipient Gets ({target_curr})": f"{max(0.0, nzd_amount - p['Fee (NZD)']) * p['Rate']:,.2f}",
+                "Data Status": p["Source"],
+                "Official Rate Board": p["URL"],
+            } for p in providers]
 
-            rows = []
-            for p in providers:
-                net_nzd = max(0.0, nzd_amount - p["Fee (NZD)"])
-                received = net_nzd * p["Rate"]
-                rows.append({
-                    "Provider": p["Provider"],
-                    f"Exchange Rate (1 NZD = {target_curr})": f"{p['Rate']:.4f}",
-                    "Fee (NZD)": f"${p['Fee (NZD)']:.2f}",
-                    f"Recipient Gets ({target_curr})": f"{received:,.2f}",
-                    "Data Status": p["Source"],
-                    "Official Rate Board": p["URL"]
-                })
-
-            st.dataframe(
-                pd.DataFrame(rows),
-                column_config={"Official Rate Board": st.column_config.LinkColumn("Official Rate Board")},
-                use_container_width=True
-            )
+            st.dataframe(pd.DataFrame(rows), column_config={"Official Rate Board": st.column_config.LinkColumn("Official Rate Board")}, use_container_width=True)
             st.caption("Rates auto-refresh every 30 minutes.")
         except Exception as e:
             st.error(f"Could not fetch live FX rates: {e}")
 
 # ==============================================================================
-# TAB 5: KIWISAVER & MANAGED FUNDS COMPARISON
+# TAB 5: KIWISAVER & MANAGED FUNDS
 # ==============================================================================
-with tab5:
+with tab_ks:
     st.header("🏦 KiwiSaver & Managed Funds Comparison Matrix")
-    st.write("Compare popular NZ KiwiSaver fund categories by fee structure, growth asset mix, and target horizon:")
-
     ks_data = pd.DataFrame([
         {"Provider & Fund": "Simplicity Growth KiwiSaver", "Type": "Passive / Index", "Growth Assets": "80%", "Annual Fee": "0.25%", "5-Yr Avg Return (p.a.)": "8.9%"},
         {"Provider & Fund": "Kernel High Growth KiwiSaver", "Type": "Passive / Index", "Growth Assets": "98%", "Annual Fee": "0.25%", "5-Yr Avg Return (p.a.)": "10.2%"},
@@ -583,21 +580,19 @@ with tab5:
         {"Provider & Fund": "Generate Focused Growth", "Type": "Active", "Growth Assets": "80%", "Annual Fee": "1.19%", "5-Yr Avg Return (p.a.)": "9.1%"},
         {"Provider & Fund": "ANZ Growth KiwiSaver", "Type": "Active / Bank", "Growth Assets": "80%", "Annual Fee": "0.95%", "5-Yr Avg Return (p.a.)": "7.8%"},
         {"Provider & Fund": "Milford Aggressive Managed Fund", "Type": "Non-KiwiSaver Fund", "Growth Assets": "95%", "Annual Fee": "1.15%", "5-Yr Avg Return (p.a.)": "11.1%"},
-        {"Provider & Fund": "Smartshares US 500 ETF (USF.NZ)", "Type": "NZX Listed ETF", "Growth Assets": "100%", "Annual Fee": "0.34%", "5-Yr Avg Return (p.a.)": "13.4%"}
+        {"Provider & Fund": "Smartshares US 500 ETF (USF.NZ)", "Type": "NZX Listed ETF", "Growth Assets": "100%", "Annual Fee": "0.34%", "5-Yr Avg Return (p.a.)": "13.4%"},
     ])
-
     fund_filter = st.multiselect("Filter by Fund Type", ks_data["Type"].unique(), default=ks_data["Type"].unique())
     st.dataframe(ks_data[ks_data["Type"].isin(fund_filter)], use_container_width=True)
-    st.markdown("👉 For full FMA-audited quarterly figures across all 300+ NZ funds, cross-check on [Sorted Smart Investor](https://sorted.org.nz).")
+    st.markdown("👉 Cross-check audited quarterly figures on [Sorted Smart Investor](https://sorted.org.nz).")
 
 # ==============================================================================
-# TAB 6: CENTRAL BANK POLICY RATES (OCR) & INFLATION (CPI)
+# TAB 6: CENTRAL BANK OCR & CPI INFLATION
 # ==============================================================================
-with tab6:
-    header_col, btn_col = st.columns([4, 1])
-    with header_col:
-        st.header("🏛️ Central Bank Policy Rates & Inflation (NZ, AU, US)")
-    with btn_col:
+with tab_macro:
+    h_col, b_col = st.columns([4, 1])
+    h_col.header("🏛️ Central Bank Policy Rates & Inflation (NZ, AU, US)")
+    with b_col:
         st.write("")
         if st.button("🔄 Refresh Data"):
             scrape_macro_indicators.clear()
@@ -607,26 +602,134 @@ with tab6:
 
     st.subheader("1. Central Bank Policy Rates (OCR / Cash Rate)")
     r1, r2, r3 = st.columns(3)
-    with r1:
-        st.metric("New Zealand (RBNZ OCR)", macro["NZ"]["ocr"], macro["NZ"]["ocr_note"], delta_color="off")
-        st.markdown(f"[RBNZ Official Site]({macro['NZ']['url']})")
-    with r2:
-        st.metric("Australia (RBA Cash Rate)", macro["AU"]["ocr"], macro["AU"]["ocr_note"], delta_color="off")
-        st.markdown(f"[RBA Official Site]({macro['AU']['url']})")
-    with r3:
-        st.metric("United States (Fed Funds)", macro["US"]["ocr"], macro["US"]["ocr_note"], delta_color="off")
-        st.markdown(f"[NY Fed Official Site]({macro['US']['url']})")
+    r1.metric("New Zealand (RBNZ OCR)", macro["NZ"]["ocr"], macro["NZ"]["ocr_note"], delta_color="off")
+    r2.metric("Australia (RBA Cash Rate)", macro["AU"]["ocr"], macro["AU"]["ocr_note"], delta_color="off")
+    r3.metric("United States (Fed Funds)", macro["US"]["ocr"], macro["US"]["ocr_note"], delta_color="off")
 
     st.divider()
-
     st.subheader("2. Annual Consumer Price Inflation (CPI YoY)")
     i1, i2, i3 = st.columns(3)
-    with i1:
-        st.metric(" New Zealand Inflation", macro["NZ"]["cpi"], macro["NZ"]["cpi_note"], delta_color="off")
-        st.markdown("[Stats NZ CPI Release](https://stats.govt.nz)")
-    with i2:
-        st.metric("Australia Inflation", macro["AU"]["cpi"], macro["AU"]["cpi_note"], delta_color="off")
-        st.markdown("[ABS CPI Release](https://abs.gov.au)")
-    with i3:
-        st.metric("United States Inflation", macro["US"]["cpi"], macro["US"]["cpi_note"], delta_color="off")
-        st.markdown("[US BLS CPI Release](https://bls.gov)")
+    i1.metric("New Zealand Inflation", macro["NZ"]["cpi"], macro["NZ"]["cpi_note"], delta_color="off")
+    i2.metric("Australia Inflation", macro["AU"]["cpi"], macro["AU"]["cpi_note"], delta_color="off")
+    i3.metric("United States Inflation", macro["US"]["cpi"], macro["US"]["cpi_note"], delta_color="off")
+
+# ==============================================================================
+# TAB 7: MORTGAGE ADVISER (SIDEBAR-DRIVEN)
+# ==============================================================================
+with tab_mortgage:
+    st.header("🏡 NZ Mortgage Adviser Suite")
+    k1, k2, k3, k4 = st.columns(4)
+    lvr_limit = 80.0 if buyer_type == "Owner-Occupier" else 70.0
+    lvr_color = "#10B981" if (is_new_build or lvr <= lvr_limit) else "#FBBF24"
+    k1.markdown(f'<div class="kpi-card"><div class="kpi-label">Min {m_freq} Payment</div><div class="kpi-value">NZ${base_pmt:,.0f}</div><div class="kpi-sub">{m_annual_rate:.2f}% · {m_term_years} yrs</div></div>', unsafe_allow_html=True)
+    k2.markdown(f'<div class="kpi-card"><div class="kpi-label">Total Interest</div><div class="kpi-value">NZ${int_base:,.0f}</div><div class="kpi-sub">Standard schedule</div></div>', unsafe_allow_html=True)
+    k3.markdown(f'<div class="kpi-card"><div class="kpi-label">Interest Saved</div><div class="kpi-value" style="color:#10B981;">NZ${interest_saved:,.0f}</div><div class="kpi-sub">{years_saved:.1f} yrs shaved</div></div>', unsafe_allow_html=True)
+    k4.markdown(f'<div class="kpi-card"><div class="kpi-label">LVR | DTI</div><div class="kpi-value" style="color:{lvr_color};">{lvr:.1f}% | {dti:.1f}x</div><div class="kpi-sub">Deposit {(100-lvr):.1f}%</div></div>', unsafe_allow_html=True)
+
+    st.write("")
+    mt1, mt2, mt3 = st.tabs(["Charts & CSV", "Rate Stress Test", "LVR & DTI Check"])
+    with mt1:
+        c1, c2 = st.columns(2)
+        with c1:
+            if HAS_PLOTLY:
+                fig_bal = go.Figure()
+                fig_bal.add_trace(go.Scatter(x=df_base["Year"], y=df_base["Balance"], mode="lines", name="Standard", line=dict(color="#94A3B8", dash="dash")))
+                fig_bal.add_trace(go.Scatter(x=df_extra["Year"], y=df_extra["Balance"], mode="lines", name="+Extra", line=dict(color="#38BDF8", width=3)))
+                fig_bal.update_layout(title="Remaining Balance", paper_bgcolor="#121A2F", plot_bgcolor="#121A2F", font=dict(color="#E2E8F0"), yaxis=dict(gridcolor="#1E293B", tickprefix="$"), xaxis=dict(gridcolor="#1E293B"))
+                st.plotly_chart(fig_bal, use_container_width=True)
+            else:
+                st.line_chart(pd.DataFrame({"Standard": df_base.set_index("Year")["Balance"], "+Extra": df_extra.set_index("Year")["Balance"]}))
+        with c2:
+            df_yr = df_extra.assign(WholeYear=np.ceil(df_extra["Year"]).astype(int)).groupby("WholeYear", as_index=False)[["Principal", "Interest"]].sum()
+            if HAS_PLOTLY:
+                fig_mix = go.Figure()
+                fig_mix.add_trace(go.Bar(x=df_yr["WholeYear"], y=df_yr["Principal"], name="Principal", marker_color="#10B981"))
+                fig_mix.add_trace(go.Bar(x=df_yr["WholeYear"], y=df_yr["Interest"], name="Interest", marker_color="#F43F5E"))
+                fig_mix.update_layout(title="Annual Principal vs. Interest", barmode="stack", paper_bgcolor="#121A2F", plot_bgcolor="#121A2F", font=dict(color="#E2E8F0"), yaxis=dict(gridcolor="#1E293B", tickprefix="$"), xaxis=dict(gridcolor="#1E293B"))
+                st.plotly_chart(fig_mix, use_container_width=True)
+            else:
+                st.bar_chart(df_yr.set_index("WholeYear")[["Principal", "Interest"]])
+
+        summary_df = df_extra.assign(YearInt=np.ceil(df_extra["Year"]).astype(int)).groupby("YearInt", as_index=False).agg(
+            Principal=("Principal", "sum"), Interest=("Interest", "sum"), Ending_Balance=("Balance", "last")
+        )
+        st.download_button("Download Amortization CSV", summary_df.to_csv(index=False).encode("utf-8"), "mortgage_schedule.csv", "text/csv")
+
+    with mt2:
+        shocks = [-0.50, -0.25, 0.0, 0.25, 0.50, 1.00, 1.50]
+        rows = []
+        for s in shocks:
+            r_test = max(0.5, m_annual_rate + s)
+            pmt_t, _, _, tot_i = build_schedule(loan_amount, r_test, m_term_years, 0.0, m_freq)
+            rows.append({"Shock": f"{s:+.2f}%", "Rate": r_test, "Payment": pmt_t, "Diff": pmt_t - base_pmt, "Total Interest": tot_i})
+        st.dataframe(pd.DataFrame(rows).style.format({"Rate": "{:.2f}%", "Payment": "${:,.0f}", "Diff": "${:+,.0f}", "Total Interest": "${:,.0f}"}), use_container_width=True)
+
+    with mt3:
+        max_dti = 6.0 if buyer_type == "Owner-Occupier" else 7.0
+        ca, cb = st.columns(2)
+        ca.markdown(f'<div class="{"good-card" if (is_new_build or lvr <= lvr_limit) else "warn-card"}"><strong>LVR: {lvr:.1f}%</strong><br>Standard {buyer_type} cap: {lvr_limit:.0f}% (new builds exempt).</div>', unsafe_allow_html=True)
+        cb.markdown(f'<div class="{"good-card" if dti <= max_dti else "warn-card"}"><strong>DTI: {dti:.2f}x</strong><br>Typical {buyer_type} guideline: {max_dti:.0f}x gross income.</div>', unsafe_allow_html=True)
+
+# ==============================================================================
+# TAB 8: VALUATION, CREDIT, DERIVATIVES, MONTE CARLO & LIBRARY
+# ==============================================================================
+with tab_quant:
+    st.header("🔬 Valuation, Credit Risk, Derivatives & Reading Shelves")
+    qt1, qt2, qt3, qt4 = st.tabs(["DCF & Leverage", "Credit, IRB & Market Risk", "Options, Forward & MC", "Tools & Reading"])
+
+    with qt1:
+        c1, c2, c3 = st.columns(3)
+        fcf5 = c1.number_input("Year 5 FCF ($M)", value=104.5, step=5.0)
+        wacc = c2.slider("WACC (%)", 5.0, 14.0, 8.0, 0.25) / 100
+        g = c3.slider("Terminal Growth g (%)", 0.5, 5.0, 2.5, 0.25) / 100
+        if wacc > g:
+            st.metric("Terminal Value (Gordon Growth)", f"${fcf5 * (1 + g) / (wacc - g):,.1f}M")
+        l1, l2, l3 = st.columns(3)
+        d_sales = l1.slider("Sales Change (%)", -20.0, 30.0, 10.0, 1.0)
+        dol = l2.number_input("DOL", 0.5, 6.0, 2.0, 0.25)
+        dfl = l3.number_input("DFL", 0.5, 6.0, 1.5, 0.25)
+        st.write(f"Implied **%Δ EBIT:** `{d_sales * dol:+.1f}%` · **%Δ EBT (DCL):** `{d_sales * dol * dfl:+.1f}%`")
+
+    with qt2:
+        c1, c2, c3, c4 = st.columns(4)
+        ead = c1.number_input("EAD ($M)", 1.0, 500.0, 100.0, 5.0)
+        pd_val = c2.number_input("PD (%)", 0.1, 25.0, 2.0, 0.1) / 100
+        lgd = c3.number_input("LGD (%)", 5.0, 100.0, 45.0, 1.0) / 100
+        ma = c4.number_input("Maturity Adj (MA)", 0.5, 2.5, 1.0, 0.05)
+        el = pd_val * lgd * ead
+        a_w = (1.0 - math.exp(-50.0 * pd_val)) / max(1e-9, (1.0 - math.exp(-50.0)))
+        corr_r = 0.12 * a_w + 0.24 * (1.0 - a_w)
+        st.metric("Expected Loss (EL)", f"${el:,.2f}M")
+        st.caption(f"Asset correlation proxy R={corr_r*100:.1f}% · RWA proxy=${max(0.0, lgd * corr_r * ma) * 12.5 * ead:,.1f}M")
+        st.dataframe(pd.DataFrame(RISK_MATRIX, columns=["Asset Class", "Market Risk Metrics"]), use_container_width=True, hide_index=True)
+
+    with qt3:
+        r1, r2 = st.columns(2)
+        s1 = r1.number_input("1Y Spot Rate (%)", 0.0, 20.0, 6.0, 0.1) / 100
+        s2 = r2.number_input("2Y Spot Rate (%)", 0.0, 20.0, 6.5, 0.1) / 100
+        st.metric("Implied 1Y Forward Rate (1Y1Y)", f"{((((1 + s2) ** 2) / (1 + s1)) - 1) * 100:.2f}%")
+        o1, o2, o3 = st.columns(3)
+        strike = o1.number_input("Option Strike K", 50.0, 150.0, 100.0, 1.0)
+        prem = o2.number_input("Option Premium", 0.0, 30.0, 5.0, 0.5)
+        vol_mc = o3.slider("MC Volatility σ (%)", 5.0, 60.0, 20.0, 1.0) / 100
+        grid = np.linspace(50.0, 150.0, 101)
+        st.line_chart(pd.DataFrame({"S_T": grid, "Call P&L": np.maximum(grid - strike, 0) - prem, "Put P&L": np.maximum(strike - grid, 0) - prem}).set_index("S_T"))
+        rng = np.random.default_rng(42)
+        pay_mc = np.maximum(100.0 * np.exp(-0.5 * vol_mc**2 + vol_mc * rng.standard_normal(25000)) - strike, 0.0)
+        st.caption(f"Monte Carlo (25k paths) undiscounted call payoff mean: **${pay_mc.mean():.2f}**")
+
+    with qt4:
+        q = st.text_input("Filter tools & agents", placeholder="e.g., filings, risk, DCF")
+        rows_t = [{"Type": "Tool", "Group": c, "Name": n, "Notes": u} for c, n, u in TOOLS_DIRECTORY if q.lower() in (c + n + u).lower()]
+        rows_a = [{"Type": "Agent", "Group": g_name, "Name": r_name, "Notes": "Workflow role"} for g_name, r_name in AGENT_ROLES if q.lower() in (g_name + r_name).lower()]
+        st.dataframe(pd.DataFrame(rows_t + rows_a), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(QUANT_MODELS, columns=["Category", "Models", "Role"]), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(BOOK_SHELVES, columns=["Shelf", "Curated Titles"]), use_container_width=True, hide_index=True)
+
+# ── Footer ────────────────────────────────────────────────────────────────────
+st.markdown("""
+<div class="footer">
+    Educational &amp; planning tool only — not formal personalised financial advice. Always verify terms with a licensed NZ Financial Adviser.<br>
+    <strong>© 2026 Rajesh</strong>
+</div>
+""", unsafe_allow_html=True)
