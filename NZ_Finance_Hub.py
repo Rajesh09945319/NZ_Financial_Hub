@@ -6,7 +6,6 @@ import requests
 import streamlit as st
 import yfinance as yf
 from bs4 import BeautifulSoup
-[theme]
 base = "light"
 primaryColor = "#1D4ED8"
 backgroundColor = "#FFFFFF"
