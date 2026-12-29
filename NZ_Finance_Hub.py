@@ -7,6 +7,14 @@ import streamlit as st
 import yfinance as yf
 from bs4 import BeautifulSoup
 
+
+[theme]
+base = "dark"
+primaryColor = "#38BDF8"
+backgroundColor = "#0B1020"
+secondaryBackgroundColor = "#121A2F"
+textColor = "#F8FAFC"
+
 # Plotly import with graceful fallback
 try:
     import plotly.graph_objects as go
