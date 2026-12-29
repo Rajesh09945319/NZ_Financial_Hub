@@ -15,7 +15,7 @@ except ModuleNotFoundError:
     go = None
     HAS_PLOTLY = False
 
-# ── Page Config & Dark Slate Theme ────────────────────────────────────────────
+# ── Page Config & Mind-Map Light Theme ────────────────────────────────────────
 st.set_page_config(
     page_title="NZ & Global Financial Hub",
     page_icon="🏡",
@@ -25,34 +25,72 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-    .stApp { background-color: #0B1020; color: #F8FAFC; }
-    section[data-testid="stSidebar"] { background-color: #111827; border-right: 1px solid #1E293B; }
+    .stApp { background-color: #FFFFFF; color: #0F172A; }
+    section[data-testid="stSidebar"] {
+        background-color: #F8FAFC;
+        border-right: 1px solid #CBD5E1;
+    }
     .hero-box {
-        background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%);
-        border: 1px solid #334155; border-radius: 16px; padding: 22px 26px; margin-bottom: 18px;
+        background: linear-gradient(135deg, #FFFFFF 0%, #F8FAFC 100%);
+        border: 2px solid #1D4ED8;
+        border-radius: 16px;
+        padding: 22px 26px;
+        margin-bottom: 18px;
     }
     .kpi-card {
-        background-color: #121A2F; border: 1px solid #24324A; border-radius: 14px;
-        padding: 15px 16px; text-align: center;
+        background-color: #FFFFFF;
+        border: 1.5px solid #D96B43;
+        border-radius: 14px;
+        padding: 15px 16px;
+        text-align: center;
     }
-    .kpi-label { font-size: 0.78rem; color: #94A3B8; text-transform: uppercase; letter-spacing: 0.04em; }
-    .kpi-value { font-size: 1.45rem; font-weight: 700; color: #F8FAFC; margin-top: 4px; }
-    .kpi-sub { font-size: 0.76rem; color: #38BDF8; margin-top: 4px; }
+    .kpi-label {
+        font-size: 0.78rem;
+        color: #475569;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+    }
+    .kpi-value {
+        font-size: 1.45rem;
+        font-weight: 700;
+        color: #0F172A;
+        margin-top: 4px;
+    }
+    .kpi-sub { font-size: 0.76rem; color: #1D4ED8; margin-top: 4px; }
     .info-card {
-        background-color: #121A2F; border-left: 4px solid #38BDF8;
-        border-radius: 10px; padding: 14px 18px; margin-bottom: 12px;
+        background-color: #F8FAFC;
+        border: 1px dashed #93C5FD;
+        border-left: 4px solid #1D4ED8;
+        border-radius: 10px;
+        padding: 14px 18px;
+        margin-bottom: 12px;
+        color: #0F172A;
     }
     .warn-card {
-        background-color: #1E1B2E; border-left: 4px solid #FBBF24;
-        border-radius: 10px; padding: 14px 18px; margin-bottom: 12px;
+        background-color: #FFF7ED;
+        border: 1px dashed #E08A70;
+        border-left: 4px solid #D96B43;
+        border-radius: 10px;
+        padding: 14px 18px;
+        margin-bottom: 12px;
+        color: #0F172A;
     }
     .good-card {
-        background-color: #0F2323; border-left: 4px solid #10B981;
-        border-radius: 10px; padding: 14px 18px; margin-bottom: 12px;
+        background-color: #F0FDF4;
+        border: 1px dashed #86EFAC;
+        border-left: 4px solid #15803D;
+        border-radius: 10px;
+        padding: 14px 18px;
+        margin-bottom: 12px;
+        color: #0F172A;
     }
     .footer {
-        text-align: center; color: #64748B; font-size: 0.85rem;
-        padding: 22px 0 10px 0; border-top: 1px solid #1E293B; margin-top: 32px;
+        text-align: center;
+        color: #475569;
+        font-size: 0.85rem;
+        padding: 22px 0 10px 0;
+        border-top: 1px solid #CBD5E1;
+        margin-top: 32px;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -271,8 +309,8 @@ dti = ((loan_amount + existing_debt) / household_income) if household_income > 0
 # ── Hero Banner ───────────────────────────────────────────────────────────────
 st.markdown("""
 <div class="hero-box">
-    <h1 style="margin:0; font-size:1.95rem; color:#F8FAFC;">🏡 NZ & Global Financial Analytics Dashboard</h1>
-    <p style="margin:6px 0 0 0; color:#CBD5E1;">
+    <h1 style="margin:0; font-size:1.95rem; color:#0F172A;">🏡 NZ &amp; Global Financial Analytics Dashboard</h1>
+    <p style="margin:6px 0 0 0; color:#334155;">
         Live NZX/ASX/US equities, NZ Forex &amp; Remittance, RBNZ/RBA/Fed OCR &amp; CPI, PAYE Tax, KiwiSaver, Mortgage Adviser, and Quant Risk Labs.
     </p>
 </div>
@@ -353,8 +391,8 @@ with tab_stocks:
 
                 st.subheader(f"{ticker} Closing Price Trend")
                 if HAS_PLOTLY:
-                    fig_s = go.Figure(go.Scatter(x=stock_df.index, y=stock_df["Close"], mode="lines", name=ticker, line=dict(color="#38BDF8", width=2)))
-                    fig_s.update_layout(paper_bgcolor="#121A2F", plot_bgcolor="#121A2F", font=dict(color="#E2E8F0"), yaxis=dict(gridcolor="#1E293B", tickprefix="$"), xaxis=dict(gridcolor="#1E293B"))
+                    fig_s = go.Figure(go.Scatter(x=stock_df.index, y=stock_df["Close"], mode="lines", name=ticker, line=dict(color="#1D4ED8", width=2)))
+                    fig_s.update_layout(paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF", font=dict(color="#0F172A"), yaxis=dict(gridcolor="#E2E8F0", tickprefix="$"), xaxis=dict(gridcolor="#E2E8F0"))
                     st.plotly_chart(fig_s, use_container_width=True)
                 else:
                     st.line_chart(stock_df["Close"])
@@ -620,10 +658,10 @@ with tab_mortgage:
     st.header("🏡 NZ Mortgage Adviser Suite")
     k1, k2, k3, k4 = st.columns(4)
     lvr_limit = 80.0 if buyer_type == "Owner-Occupier" else 70.0
-    lvr_color = "#10B981" if (is_new_build or lvr <= lvr_limit) else "#FBBF24"
+    lvr_color = "#15803D" if (is_new_build or lvr <= lvr_limit) else "#D96B43"
     k1.markdown(f'<div class="kpi-card"><div class="kpi-label">Min {m_freq} Payment</div><div class="kpi-value">NZ${base_pmt:,.0f}</div><div class="kpi-sub">{m_annual_rate:.2f}% · {m_term_years} yrs</div></div>', unsafe_allow_html=True)
     k2.markdown(f'<div class="kpi-card"><div class="kpi-label">Total Interest</div><div class="kpi-value">NZ${int_base:,.0f}</div><div class="kpi-sub">Standard schedule</div></div>', unsafe_allow_html=True)
-    k3.markdown(f'<div class="kpi-card"><div class="kpi-label">Interest Saved</div><div class="kpi-value" style="color:#10B981;">NZ${interest_saved:,.0f}</div><div class="kpi-sub">{years_saved:.1f} yrs shaved</div></div>', unsafe_allow_html=True)
+    k3.markdown(f'<div class="kpi-card"><div class="kpi-label">Interest Saved</div><div class="kpi-value" style="color:#15803D;">NZ${interest_saved:,.0f}</div><div class="kpi-sub">{years_saved:.1f} yrs shaved</div></div>', unsafe_allow_html=True)
     k4.markdown(f'<div class="kpi-card"><div class="kpi-label">LVR | DTI</div><div class="kpi-value" style="color:{lvr_color};">{lvr:.1f}% | {dti:.1f}x</div><div class="kpi-sub">Deposit {(100-lvr):.1f}%</div></div>', unsafe_allow_html=True)
 
     st.write("")
@@ -633,9 +671,9 @@ with tab_mortgage:
         with c1:
             if HAS_PLOTLY:
                 fig_bal = go.Figure()
-                fig_bal.add_trace(go.Scatter(x=df_base["Year"], y=df_base["Balance"], mode="lines", name="Standard", line=dict(color="#94A3B8", dash="dash")))
-                fig_bal.add_trace(go.Scatter(x=df_extra["Year"], y=df_extra["Balance"], mode="lines", name="+Extra", line=dict(color="#38BDF8", width=3)))
-                fig_bal.update_layout(title="Remaining Balance", paper_bgcolor="#121A2F", plot_bgcolor="#121A2F", font=dict(color="#E2E8F0"), yaxis=dict(gridcolor="#1E293B", tickprefix="$"), xaxis=dict(gridcolor="#1E293B"))
+                fig_bal.add_trace(go.Scatter(x=df_base["Year"], y=df_base["Balance"], mode="lines", name="Standard", line=dict(color="#64748B", dash="dash")))
+                fig_bal.add_trace(go.Scatter(x=df_extra["Year"], y=df_extra["Balance"], mode="lines", name="+Extra", line=dict(color="#1D4ED8", width=3)))
+                fig_bal.update_layout(title="Remaining Balance", paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF", font=dict(color="#0F172A"), yaxis=dict(gridcolor="#E2E8F0", tickprefix="$"), xaxis=dict(gridcolor="#E2E8F0"))
                 st.plotly_chart(fig_bal, use_container_width=True)
             else:
                 st.line_chart(pd.DataFrame({"Standard": df_base.set_index("Year")["Balance"], "+Extra": df_extra.set_index("Year")["Balance"]}))
@@ -643,9 +681,9 @@ with tab_mortgage:
             df_yr = df_extra.assign(WholeYear=np.ceil(df_extra["Year"]).astype(int)).groupby("WholeYear", as_index=False)[["Principal", "Interest"]].sum()
             if HAS_PLOTLY:
                 fig_mix = go.Figure()
-                fig_mix.add_trace(go.Bar(x=df_yr["WholeYear"], y=df_yr["Principal"], name="Principal", marker_color="#10B981"))
-                fig_mix.add_trace(go.Bar(x=df_yr["WholeYear"], y=df_yr["Interest"], name="Interest", marker_color="#F43F5E"))
-                fig_mix.update_layout(title="Annual Principal vs. Interest", barmode="stack", paper_bgcolor="#121A2F", plot_bgcolor="#121A2F", font=dict(color="#E2E8F0"), yaxis=dict(gridcolor="#1E293B", tickprefix="$"), xaxis=dict(gridcolor="#1E293B"))
+                fig_mix.add_trace(go.Bar(x=df_yr["WholeYear"], y=df_yr["Principal"], name="Principal", marker_color="#1D4ED8"))
+                fig_mix.add_trace(go.Bar(x=df_yr["WholeYear"], y=df_yr["Interest"], name="Interest", marker_color="#D96B43"))
+                fig_mix.update_layout(title="Annual Principal vs. Interest", barmode="stack", paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF", font=dict(color="#0F172A"), yaxis=dict(gridcolor="#E2E8F0", tickprefix="$"), xaxis=dict(gridcolor="#E2E8F0"))
                 st.plotly_chart(fig_mix, use_container_width=True)
             else:
                 st.bar_chart(df_yr.set_index("WholeYear")[["Principal", "Interest"]])
